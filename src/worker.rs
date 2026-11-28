@@ -48,7 +48,82 @@ pub struct PpuWorker {
     published: u32,
 }
 
+/// The 3DS: `std::thread` cannot choose a core (it always takes the default, the
+/// application's own), so the worker is made with pthread-3ds's
+/// `pthread_attr_setprocessorid_np` (core 2 on a New 3DS; core 1 needs the
+/// application's time limit set by the host). The thread is detached; it ends
+/// when told to quit.
+#[cfg(target_os = "horizon")]
+mod horizon {
+    use super::{run, Shared};
+    use core::ffi::c_void;
+    use std::sync::Arc;
+
+    extern "C" {
+        fn pthread_attr_init(attr: *mut u8) -> i32;
+        fn pthread_attr_setstacksize(attr: *mut u8, size: usize) -> i32;
+        fn pthread_attr_setprocessorid_np(attr: *mut u8, processor: i32) -> i32;
+        fn pthread_create(
+            thread: *mut u32,
+            attr: *const u8,
+            start: extern "C" fn(*mut c_void) -> *mut c_void,
+            argument: *mut c_void,
+        ) -> i32;
+        fn pthread_detach(thread: u32) -> i32;
+    }
+
+    extern "C" fn start(argument: *mut c_void) -> *mut c_void {
+        // SAFETY: `spawn` passed a Box<Arc<Shared>> it gave up.
+        let shared = unsafe { Box::from_raw(argument as *mut Arc<Shared>) };
+        run(*shared);
+        core::ptr::null_mut()
+    }
+
+    /// The worker on `core`; false if the system refused (no such core).
+    pub fn spawn(shared: Arc<Shared>, core: i32) -> bool {
+        // Room for any pthread_attr_t (pthread-3ds keeps 12 bytes in it).
+        let mut attr = [0u64; 8];
+        let attr = attr.as_mut_ptr() as *mut u8;
+        let argument = Box::into_raw(Box::new(shared)) as *mut c_void;
+        let mut thread = 0u32;
+        // SAFETY: plain C calls on a buffer larger than pthread_attr_t.
+        unsafe {
+            pthread_attr_init(attr);
+            pthread_attr_setstacksize(attr, 128 * 1024);
+            pthread_attr_setprocessorid_np(attr, core);
+            if pthread_create(&mut thread, attr, start, argument) != 0 {
+                drop(Box::from_raw(argument as *mut Arc<Shared>));
+                return false;
+            }
+            pthread_detach(thread);
+        }
+        true
+    }
+}
+
 impl PpuWorker {
+    /// (The 3DS.) A worker on `core`, or None if the system refused it.
+    #[cfg(target_os = "horizon")]
+    pub fn on_core(core: i32) -> Option<PpuWorker> {
+        let shared = Arc::new(Shared {
+            state: AtomicU32::new(IDLE),
+            epoch: AtomicU32::new(0),
+            ppu: AtomicPtr::new(std::ptr::null_mut()),
+            base: std::sync::Mutex::new(0),
+            target: AtomicU32::new(0),
+            done: AtomicU32::new(0),
+        });
+        if !horizon::spawn(shared.clone(), core) {
+            return None;
+        }
+        Some(PpuWorker {
+            shared,
+            handle: None,
+            base: 0,
+            published: 0,
+        })
+    }
+
     pub fn new() -> PpuWorker {
         let shared = Arc::new(Shared {
             state: AtomicU32::new(IDLE),
@@ -166,7 +241,12 @@ fn run(shared: Arc<Shared>) {
                     std::hint::spin_loop();
                 }
             }
+            // Parked between runs; on the 3DS (no std handle to unpark it) it
+            // yields, on a core of its own.
+            #[cfg(not(target_os = "horizon"))]
             _ => std::thread::park(),
+            #[cfg(target_os = "horizon")]
+            _ => std::thread::yield_now(),
         }
     }
 }

@@ -110,6 +110,9 @@ pub struct Board {
     threads_on: bool,
     #[cfg(feature = "threads")]
     publish_at: i64,
+    /// (Turbo, threads, the 3DS.) The core the worker is made on.
+    #[cfg(feature = "threads")]
+    worker_core: i32,
 }
 
 impl Board {
@@ -219,6 +222,8 @@ impl Board {
             threads_on: false,
             #[cfg(feature = "threads")]
             publish_at: 0,
+            #[cfg(feature = "threads")]
+            worker_core: 2,
             machine,
         }
     }
@@ -252,11 +257,25 @@ impl Board {
         #[cfg(feature = "threads")]
         {
             self.threads_on = self.threaded && self.catch_up;
+            if self.threads_on && self.worker.is_none() {
+                #[cfg(target_os = "horizon")]
+                {
+                    self.worker = crate::worker::PpuWorker::on_core(self.worker_core);
+                    if self.worker.is_none() {
+                        // The system refused the core: one thread, for good.
+                        self.threaded = false;
+                        self.threads_on = false;
+                    }
+                }
+                #[cfg(not(target_os = "horizon"))]
+                {
+                    self.worker = Some(crate::worker::PpuWorker::new());
+                }
+            }
             if self.threads_on {
-                let worker = self
-                    .worker
-                    .get_or_insert_with(crate::worker::PpuWorker::new);
-                worker.start(&mut self.ppu);
+                if let Some(worker) = &mut self.worker {
+                    worker.start(&mut self.ppu);
+                }
                 self.publish_at = self.t;
             }
         }
@@ -267,6 +286,21 @@ impl Board {
     #[cfg(feature = "threads")]
     pub fn set_threaded(&mut self, on: bool) {
         self.threaded = on;
+    }
+
+    /// (Turbo, feature `threads`, the 3DS.) The core the worker is made on (2 on a
+    /// New 3DS; 1 needs the application's time limit, `APT_SetAppCpuTimeLimit`).
+    /// Before the first threaded run.
+    #[cfg(feature = "threads")]
+    pub fn set_worker_core(&mut self, core: i32) {
+        self.worker_core = core;
+    }
+
+    /// (Turbo, feature `threads`.) Whether a worker thread exists (it was asked
+    /// for and the system gave it its core).
+    #[cfg(feature = "threads")]
+    pub fn worker_running(&self) -> bool {
+        self.worker.is_some()
     }
 
     /// (Turbo, threads.) Before this side touches the PPU: the worker has run it
