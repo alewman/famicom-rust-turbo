@@ -28,7 +28,7 @@ the per-cycle path. Each run call ends caught up.
 | Save states | `scripts/turbo-states.sh` | 72 of 72 equal and interchangeable |
 | The ladder's 13 tables, `--observable` | on the Linux machine | not yet run on step 2 (needs the commit there) |
 | Speed, WSL on the gaming PC | `famicom-bench`, Super Tilt Bro, 3000 frames, 5 alternating rounds | median 793 frames/s against famicom-rust-fast's 619: x1.28, the same check every round |
-| Speed, New 3DS | famicom-3ds | to measure |
+| Speed, New 3DS (804 MHz + L2) | famicom-3ds, Super Tilt Bro, 600 frames | 14.08 frames/s, 0.234x real time, against famicom-rust-fast's 11.66 (0.194x): x1.21; check 25C63A23 and the per-frame trace identical to the desktop's |
 
 Seeded faults of the scheduler's own: a catch-up three dots late (65 of 80 cases),
 no catch-up before a bank write (the probe, 1 of 80), vblank's start not a catch-up
