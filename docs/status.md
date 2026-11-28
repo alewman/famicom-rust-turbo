@@ -1,14 +1,28 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Status
 
-The optimisation tier of the NES line: famicom-python → famicom-rust →
-**famicom-rust-fast**. Every change leaves this board's traces identical to
-famicom-rust's (whose equal famicom-python `b5dbd2f`'s on the gate's cases; its
-`src/` is `c52a6d3`'s) and measures no slower on any code layout. The README holds
-the rule, the gate's description, the speed record and the seeded faults; this page
-the latest counts.
+The turbo tier of the NES line: famicom-python → famicom-rust →
+famicom-rust-fast → **famicom-rust-turbo**. Its rule: every observable identical
+to famicom-rust-fast's (README: the observable contract). This page holds the
+latest counts.
 
-## The gate: `scripts/ladder.sh`
+## Turbo (2026-11-27)
+
+Forked from famicom-rust-fast `63997c3` (the merge of famicom-rust `9b4336c`, the
+44,100 Hz taps as a table). Nothing of turbo's own is built yet: no observable
+contract document, no cut-down gate, no fast path. Until there is, this tree is
+famicom-rust-fast's and the counts below are famicom-rust-fast's, inherited.
+
+| Step | State |
+| --- | --- |
+| `docs/observable-contract.md` | to write (step 1) |
+| The cut-down lockstep (observables only) | to build (step 1) |
+| The targeted suite ($2002 at vblank, sprite 0, MMC3 A12, DMC DMA) | to build (step 1) |
+| Fast paths | none |
+
+## Inherited from famicom-rust-fast
+
+### The gate: `scripts/ladder.sh`
 
 Measured on 2026-11-27 on the tree committed as the merge of famicom-rust `cef790d`
 (branch `pc10-watchdog-states`: PlayChoice-10 save states taken while the watchdog
@@ -28,7 +42,7 @@ in the binary `famicom-pc10-states`.
 | Save states | 363 of 363; the 5B and 559, 5 of 5; Vs. UniSystem 43 of 43; PlayChoice-10 cabinets 56 of 56; saved while the watchdog counts (our supervisor program, *Super Mario Bros.*, `--at` 40, 43, 49, 52) 4 of 4 |
 | CI's checks | `cargo clippy --release --all-targets -- -D warnings` and `cargo fmt --check` clean with the stable toolchain (rustc 1.99.1) |
 
-## Speed
+### Speed
 
 `ced0fab` and the merge of `cef790d` change nothing on the cycle path (the tracers'
 `--bios-program`, a unit test and the gate's scripts), so no A/B was run; the last one is the PlayChoice-10's merge:
@@ -43,7 +57,7 @@ games, best of each side, one pinned core:
 
 Logs: `external/ab-pc10.log`, `ab-pc10-nf5.log`, `ab-pc10-inline.log`.
 
-## Seeded faults
+### Seeded faults
 
 `scripts/seeded_faults.py` (fresh timestamps, a target directory per fault), all 18,
 2026-11-24:

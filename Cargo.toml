@@ -1,11 +1,11 @@
 [package]
-name = "famicom-rust-fast"
+name = "famicom-rust-turbo"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
-description = "A speed fork of famicom-rust, held in lockstep with it"
+description = "The turbo tier of the NES line: famicom-rust-fast plus catch-up and whole-line fast paths, proven on the observable contract"
 license = "MIT"
-repository = "https://github.com/alewman/famicom-rust-fast"
+repository = "https://github.com/alewman/famicom-rust-turbo"
 publish = false
 
 [lib]
