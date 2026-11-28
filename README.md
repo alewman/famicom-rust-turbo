@@ -53,8 +53,9 @@ proven to pass before it is asked to judge.
    `scripts/turbo-gate.sh`, `scripts/cases-turbo.tsv`,
    `scripts/turbo_seeded_faults.py`); 70 of 70 targeted cases observably
    identical to the oracle on the unchanged fork, 6 of 6 seeded faults as
-   expected. Owed: the Linux machine's run of the ladder's tables with
-   `--observable`, and the save-state equality tool.
+   expected; save states equal to the oracle's and interchangeable, 62 of 62
+   ROMs (`scripts/turbo-states.sh`). Owed: the Linux machine's run of the
+   ladder's tables with `--observable` (running).
 2. The catch-up scheduler: the board stops clocking the PPU and APU every CPU
    cycle; they catch up when touched or when a predicted event is due.
 3. The PPU's whole-line fast path, the per-dot PPU as its fallback.

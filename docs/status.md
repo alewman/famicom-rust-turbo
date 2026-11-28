@@ -21,7 +21,7 @@ Step 1, the observable contract and its gate, is built
 | The targeted cases against the oracle | `scripts/turbo-gate.sh` | 70 of 70 observably identical (turbo `9179ae9` against famicom-rust-fast `be989fb`; first at `63997c3`) |
 | Seeded faults | `scripts/turbo_seeded_faults.py` | 6 of 6 as expected (5 caught, the internal change passes; at `63997c3`) |
 | The ladder's tables against the reference's caches, `--observable` | on the Linux machine (observable-contract.md) | not run yet |
-| Save states equal to famicom-rust-fast's | (a tool to build) | owed before the first fast path |
+| Save states equal to famicom-rust-fast's and interchangeable | `scripts/turbo-states.sh` | 62 of 62 (the table's 61 ROMs and Super Tilt Bro; turbo `c28d937`, oracle `be989fb`) |
 | Fast paths | | none |
 
 ## Inherited from famicom-rust-fast

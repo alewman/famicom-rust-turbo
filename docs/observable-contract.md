@@ -46,10 +46,13 @@ famicom-rust-fast's state at that instruction boundary. The contract:
    elsewhere, continues exactly as the run that was not interrupted (every CPU-bus
    cycle, the picture, the audio, the registers, the clock): the inherited
    `famicom-state-roundtrip`, run on turbo.
-2. To build: the state turbo saves equals famicom-rust-fast's at the same
-   boundary, byte for byte, so a host can move a state between the tiers. Not yet
-   a tool; it is owed before turbo's first fast path changes what the board holds
-   between accesses.
+2. The state turbo saves equals famicom-rust-fast's at the same boundary, byte
+   for byte (`save_snapshot`, the body without header or compression), and each
+   tier's state loads into the other and continues observably identically, so a
+   host can move a state between the tiers: `scripts/turbo-states.sh`
+   (`tools/state-equal`, which links both boards). Byte equality is stricter than
+   the observable gate on purpose: a status bit no read returns passes the gate
+   and fails here (checked 2026-11-27: "states differ" on every ROM tried).
 
 ## The gate
 
@@ -58,6 +61,7 @@ famicom-rust-fast's state at that instruction boundary. The contract:
 | `scripts/turbo-gate.sh` | Builds the oracle (famicom-rust-fast's `famicom-trace` at `scripts/oracle.env`'s `ORACLE_REV`, which must be in HEAD's history) and this tree's, runs a case table on both, compares on the observables. No Python, no cached traces: it runs anywhere the 3DS toolchain does |
 | `famicom-lockstep --observable --cache DIR` | The same comparison against the reference's cached traces (famicom-python's, via the ladder's caches): on the Linux machine, it carries the proof back to the specification |
 | `scripts/cases-turbo.tsv` | The targeted cases: where the CPU and the PPU touch mid-frame (`$2002` around vblank, NMI timing, sprite 0 and overflow, the DMC's DMA, interrupts, `nmi_sync`, scanline effects), from the existing tables, plus MMC3's IRQ tests (not in the NROM-only rung 2) |
+| `scripts/turbo-states.sh` | Save states: equal to the oracle's byte for byte at a mid-frame boundary, and interchangeable (each loads into the other), on every ROM of the case table |
 | `scripts/turbo_seeded_faults.py` | The gate proves it can fail: one-line faults of the kind catch-up makes, each applied in a worktree of HEAD and run through the gate; and one change nobody can see, which must pass |
 
 Why these places first: where the CPU and the PPU (or a mapper counting PPU A12,
@@ -71,6 +75,9 @@ On the gaming PC (Windows, `JOBS=8`, `NES_TEST_ROMS` the christopherpow collecti
 
 - `scripts/turbo-gate.sh`: **70 of 70** cases observably identical.
 - `scripts/turbo_seeded_faults.py`: **6 of 6** as expected.
+- `scripts/turbo-states.sh` (turbo `c28d937`, oracle `be989fb`), the table's 61
+  ROMs and Super Tilt Bro: **62 of 62** equal and interchangeable (state at frame
+  120 plus a spread cycle count, continued to frame 240).
 
 | Seeded fault | Caught by |
 | --- | ---: |

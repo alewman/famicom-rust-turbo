@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+# Turbo's save-state check (docs/observable-contract.md, "Save states"): this
+# tree's board and the oracle's in one program, so their states can be compared
+# byte for byte and loaded into each other. The oracle is famicom-rust-fast at
+# scripts/oracle.env's ORACLE_REV, from the worktree scripts/turbo-gate.sh keeps in
+# external/oracle-src (run it first). Both libraries are named famicom_rust; here
+# they are `turbo` and `oracle`.
+[package]
+name = "state-equal"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+turbo = { package = "famicom-rust-turbo", path = "../.." }
+oracle = { package = "famicom-rust-fast", path = "../../external/oracle-src" }
+crc32fast = "1"
+
+[profile.release]
+opt-level = 3
