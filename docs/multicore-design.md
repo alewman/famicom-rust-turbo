@@ -118,3 +118,71 @@ shows even where the oracle's coverage is thin.
    comparison, the thread faults, an A/B.
 4. The worker on the 3DS (core 2), checked in Azahar for function, timed on the device.
 5. The APU's synthesis on a third core: the same pattern for the APU's output path.
+
+## What was built (2026-11-28 night, local)
+
+| Step | Commit | State |
+| --- | --- | --- |
+| 1. The board keeps `nmi` and `frame` | `dcce516` | done; one thread unchanged (gate 80 of 80) |
+| 2. The CHR view | `c106adf` | done; fault `chr-view-stale` caught; one thread within noise of before on the desktop |
+| 3. The worker (feature `threads`) | `dea11fa`, faults `9df0c54` | prototype; gate with the worker on 80 of 80 three times, the NROM table 199 of 200 (AccuracyCoin's ROM not on the gaming PC); faults `thread-join-no-wait` (65 cases), `thread-dma-unjoined` (14), `thread-publish-ahead` (65) caught |
+| 4. The worker on the 3DS | `1b13410` | the worker on core 2 through pthread-3ds; in Azahar (New 3DS mode) it ran, Super Tilt Bro's check 25C63A23 threaded, the threaded trace identical; not yet timed on the device |
+| 5. The APU on a third core | not started | see below |
+
+**Measured, desktop wall clock, 3000 frames, alternating:** Super Tilt Bro 1,597 frames/s
+threaded against 1,095 on one thread (x1.46); quantum_disco_brothers 1,823 against 1,230
+(x1.48); the same check every run. That is close to the x1.6 projected from overlapping
+the PPU's share.
+
+**What the first threaded gate found:** 17 of 80 differed. The DMA joined once at its
+start, but its own reads publish (they go through `ppu_follow`), so the worker ran again
+while the DMA's OAM writes touched the PPU from the CPU thread. Every PPU touch inside the
+DMA now joins; the fault `thread-dma-unjoined` keeps it caught.
+
+**One design change found on the way:** the worker never runs into a delayed register
+effect (its target stays before `ppu_due`), so every event (the $2007 bus, NMI changes,
+the frame count) happens on the CPU thread, joined. The CHR view is retaken only after
+writes at $8000-$FFFF, so PRG RAM writes (frequent) need no join.
+
+## Soundness: what is left, and the options
+
+At the machine level there is no data race: between a publish and a join the CPU thread
+reads only the board's own copies (`ppu_nmi`, `ppu_frame`, `ppu_due`, the PRG copy) and
+the cartridge, which the worker never touches (its fetches go through the view; events
+stay on the CPU thread). The gate and the thread faults back that.
+
+Rust's aliasing rules are stricter, and the prototype does not meet them:
+
+1. the cartridge lives inside the PPU (`ppu.cart`): the worker's `&mut Ppu` covers the
+   field while the CPU thread uses the cartridge;
+2. more fundamentally, the PPU lives inside the `Board`, and the CPU thread runs every
+   cycle inside methods holding `&mut Board`: a unique reference covering the PPU's bytes
+   while the worker writes them. Moving the cartridge out alone does not fix this.
+
+The options, for Aubrey:
+
+- **A. The PPU behind a handle.** The PPU allocated outside the board, reached only
+  through accessors (`board.ppu()` / `board.ppu_mut()`) that join when a worker may run.
+  Sound, keeps the design; touches every PPU access in the crate, its binaries and tests
+  (mechanical, gated).
+- **B. The worker owns the PPU.** The CPU thread never holds the PPU; register accesses
+  and the other sync points become messages the worker answers. Sound by construction,
+  but a larger change to the board and slower at each sync point.
+- **C. Keep it a measuring prototype** until the 3DS shows whether multi-core reaches
+  real time at all, then do A.
+
+C then A is the recommendation: the device decides whether the whole approach pays before
+the crate-wide change is made.
+
+## The APU on a third core: what it needs first
+
+The APU's share (about 19% on the 3DS) is nearly all per cycle: the frame counter, the
+channel timers, the mix when it changes and the running sum (`Apu::clock`). The filtering
+to 44,100 Hz happens once per frame and is small. The CPU side reads the APU every cycle
+(its IRQ output, the DMC's DMA requests, the get/put phase), so the APU cannot simply run
+later. It needs the catch-up step the PPU had first: the APU runs only when observed
+($4000-$4017 accesses), with its next IRQ and DMC times predicted (the frame counter's
+next step; no deferral while the DMC is active, as a first, safe bound), the get/put phase
+taken from the cycle's parity. That layer is exact by the same argument as the PPU's
+(`clock()` in the same order, just later) and is gated the same way; a second worker can
+then take the deferred work.
