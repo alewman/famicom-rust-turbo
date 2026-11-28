@@ -323,7 +323,13 @@ impl Board {
         if self.route_audio {
             self.apu.expansion = self.ppu.cart.expansion();
         }
-        self.apu.clock();
+        #[cfg(feature = "ablation")]
+        let skip = crate::ablation::SKIP_APU.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(feature = "ablation"))]
+        let skip = false;
+        if !skip {
+            self.apu.clock();
+        }
         if self.apu.put {
             if let Some(out) = self.strobe.take() {
                 for pad in self.pads.iter_mut() {

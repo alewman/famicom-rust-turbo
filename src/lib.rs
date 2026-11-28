@@ -67,3 +67,17 @@ pub fn reference_checkout() -> std::path::PathBuf {
     }
     inside
 }
+
+/// (Turbo.) Measurement only (feature `ablation`), never for results: each switch
+/// leaves a part's work out, so a device with no profiler (the 3DS) shows the
+/// part's share of the time by how much faster a run goes without it. The output
+/// is wrong while one is on.
+#[cfg(feature = "ablation")]
+pub mod ablation {
+    use std::sync::atomic::AtomicBool;
+    /// The APU is not clocked (its IRQs, DMC and sound stop).
+    pub static SKIP_APU: AtomicBool = AtomicBool::new(false);
+    /// `pixel_span` does not compose or draw its pixels (the fetches, sprite
+    /// evaluation and scrolling still run).
+    pub static SKIP_PIXELS: AtomicBool = AtomicBool::new(false);
+}

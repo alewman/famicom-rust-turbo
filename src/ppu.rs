@@ -580,8 +580,14 @@ impl Ppu {
                 self.evaluate(line, dot);
             }
             let x = (dot - 2) as usize;
-            let value = self.pixel_value(x);
-            self.picture[base + x] = (value as u16 & grey) | emphasis;
+            #[cfg(feature = "ablation")]
+            let skip = crate::ablation::SKIP_PIXELS.load(std::sync::atomic::Ordering::Relaxed);
+            #[cfg(not(feature = "ablation"))]
+            let skip = false;
+            let value = if skip { 0 } else { self.pixel_value(x) };
+            if !skip {
+                self.picture[base + x] = (value as u16 & grey) | emphasis;
+            }
             before = newest;
             newest = ((base + x) as i64, value, self.time);
             self.shift();

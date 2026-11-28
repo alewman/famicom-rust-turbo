@@ -40,6 +40,10 @@ libc = { version = "0.2", optional = true }
 
 [features]
 profile = ["dep:libc"]
+# (Turbo.) Measurement only, never for results: switches that leave a part's work
+# out (src/lib.rs `ablation`), so a device without a profiler shows each part's
+# share by how much faster a run goes without it. The output is wrong with them on.
+ablation = []
 
 [[bin]]
 name = "famicom-profile"
