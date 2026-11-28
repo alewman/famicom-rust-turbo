@@ -106,6 +106,28 @@ dot of a machine with an OAM refresh, so every PAL dot took the general path).
 | Speed, WSL, 3000 frames, 5 alternating rounds, median | Super Tilt Bro (PAL): 1,024 frames/s against famicom-rust-fast's 626, x1.63 (step 2 alone x1.27); quantum_disco_brothers (NTSC, CNROM): 1,174 against 762, x1.54; the same check every round |
 | Speed, New 3DS (804 MHz + L2) | Super Tilt Bro (PAL, 50 Hz), 600 frames: 18.36 frames/s, 0.367x real time, against famicom-rust-fast's 11.66: x1.57 (step 2 x1.21); check 25C63A23 and the per-frame trace identical to the desktop's |
 
+**On the Linux machine (2026-11-28, turbo `b73d431`: step 3a with `irq_never` and the
+PRG copy, `--jobs 4`, load 65-77).** The same references, caches and commands as
+step 2's run above (`external/observable/step3a/`):
+
+| Table | Count |
+| --- | --- |
+| `cases.tsv` | 200 of 200 |
+| `cases-probes.tsv` | 2 of 2 |
+| `cases-rung5.tsv` | 581 of 581; the passive boards' dumps 29 of 29 |
+| `cases-fds.tsv`, `cases-lagrange.tsv`, `cases-5b.tsv`, `cases-559.tsv`, `cases-fds-auto.tsv` | 6, 1, 9, 2, 3 of as many |
+| `cases-machines.tsv` | 33 of 33 (its 22 PAL and Dendy rows among them) |
+| `cases-peripherals.tsv`, `cases-host.tsv` | 54 of 54, 36 of 36 |
+| `cases-vs.tsv`, `cases-pc10.tsv` | 66 of 66, 61 of 61 |
+| `cases-turbo.tsv` | 80 of 80 |
+
+1,134 of 1,134 observably identical; the cases run as PAL or Dendy
+(`--machine pal|dendy`), 42 in all (machines 22, peripherals 7, host 6, turbo 6, 559
+1), all among them. `scripts/turbo-gate.sh` 80 of 80; `scripts/turbo-states.sh` 71 of
+71 and Super Tilt Bro 1 of 1; `scripts/turbo_seeded_faults.py` 10 of 10 as expected
+(`prg-stale-pages` caught by 2 of 80, first `240pee`). `cargo build --release
+--features ablation` builds.
+
 ### Step 1: the gate
 
 | Step | Command | Count |
