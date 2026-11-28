@@ -73,3 +73,18 @@ nes-test-roms/mmc3_irq_tests/3.A12_clocking	600	$NES_TEST_ROMS/nes-test-roms/mmc
 nes-test-roms/mmc3_irq_tests/4.Scanline_timing	600	$NES_TEST_ROMS/nes-test-roms/mmc3_irq_tests/4.Scanline_timing.nes
 nes-test-roms/mmc3_irq_tests/5.MMC3_rev_A	600	$NES_TEST_ROMS/nes-test-roms/mmc3_irq_tests/5.MMC3_rev_A.nes
 nes-test-roms/mmc3_irq_tests/6.MMC3_rev_B	600	$NES_TEST_ROMS/nes-test-roms/mmc3_irq_tests/6.MMC3_rev_B.nes
+# The boards step 2 lets the PPU run late on (ppu_passive: NROM, UxROM, CNROM, AxROM,
+# MMC1), with CHR or mirroring changed mid-frame by CPU writes: catch-up must have the
+# PPU caught up before each. The demos run longer, for their effects.
+nes-test-roms/other/quantum_disco_brothers_by_wAMMA	1200	$NES_TEST_ROMS/nes-test-roms/other/quantum_disco_brothers_by_wAMMA.nes
+nes-test-roms/other/TANESPOT	1200	$NES_TEST_ROMS/nes-test-roms/other/TANESPOT.NES
+nes-test-roms/other/CMC80s	1200	$NES_TEST_ROMS/nes-test-roms/other/CMC80s.NES
+nes-test-roms/ppu_read_buffer/test_ppu_read_buffer	600	$NES_TEST_ROMS/nes-test-roms/ppu_read_buffer/test_ppu_read_buffer.nes
+nes-test-roms/MMC1_A12/mmc1_a12	600	$NES_TEST_ROMS/nes-test-roms/MMC1_A12/mmc1_a12.nes
+nes-test-roms/other/8bitpeoples_-_deadline_console_invitro	1200	$NES_TEST_ROMS/nes-test-roms/other/8bitpeoples_-_deadline_console_invitro.nes
+nes-test-roms/240pee/240pee	600	$NES_TEST_ROMS/nes-test-roms/240pee/240pee.nes
+nes-test-roms/other/PCM.demo.wgraphics	600	$NES_TEST_ROMS/nes-test-roms/other/PCM.demo.wgraphics.nes
+nes-test-roms/other/oam3	600	$NES_TEST_ROMS/nes-test-roms/other/oam3.nes
+# Turbo's own probes (scripts/make_turbo_probes.py, into $PROBES): a CNROM bank switch
+# mid-screen with no PPU access before it.
+turbo-probes/turbo-cnrom-split	600	$PROBES/turbo-cnrom-split.nes

@@ -67,6 +67,32 @@ FAULTS = [
         "if get && dmc_age.is_some_and(|age| age >= 3) {",
         "caught",
     ),
+    # The scheduler's own (step 2): a catch-up a few dots late, a bank write
+    # the PPU is not caught up before, vblank's start not a time it is caught up
+    # to (NMI seen late). (Dropping the vblank clear instead is an equivalent
+    # mutant: the frame-start event, 340 dots on, catches the PPU up before any
+    # next rising edge, and register accesses between catch it up anyway.)
+    (
+        "catchup-due-late",
+        "src/ppu.rs",
+        "due = due.min(self.time + (ahead - 3) * self.dot_ticks);",
+        "due = due.min(self.time + (ahead + 3) * self.dot_ticks);",
+        "caught",
+    ),
+    (
+        "catchup-no-bank-sync",
+        "src/board.rs",
+        "if ppu_register || address >= 0x8000 {",
+        "if ppu_register {",
+        "caught",
+    ),
+    (
+        "catchup-no-vbl-set",
+        "src/ppu.rs",
+        "            (self.timing.vblank_line, 1),\n            (self.prerender_line, 1),\n",
+        "            (self.prerender_line, 1),\n",
+        "caught",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",

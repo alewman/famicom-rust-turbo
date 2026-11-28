@@ -60,7 +60,8 @@ famicom-rust-fast's state at that instruction boundary. The contract:
 | --- | --- |
 | `scripts/turbo-gate.sh` | Builds the oracle (famicom-rust-fast's `famicom-trace` at `scripts/oracle.env`'s `ORACLE_REV`, which must be in HEAD's history) and this tree's, runs a case table on both, compares on the observables. No Python, no cached traces: it runs anywhere the 3DS toolchain does |
 | `famicom-lockstep --observable --cache DIR` | The same comparison against the reference's cached traces (famicom-python's, via the ladder's caches): on the Linux machine, it carries the proof back to the specification |
-| `scripts/cases-turbo.tsv` | The targeted cases: where the CPU and the PPU touch mid-frame (`$2002` around vblank, NMI timing, sprite 0 and overflow, the DMC's DMA, interrupts, `nmi_sync`, scanline effects), from the existing tables, plus MMC3's IRQ tests (not in the NROM-only rung 2) |
+| `scripts/cases-turbo.tsv` | The targeted cases: where the CPU and the PPU touch mid-frame (`$2002` around vblank, NMI timing, sprite 0 and overflow, the DMC's DMA, interrupts, `nmi_sync`, scanline effects), from the existing tables, plus MMC3's IRQ tests (not in the NROM-only rung 2); the boards step 2 lets the PPU run late on (UxROM, CNROM, AxROM, MMC1 ROMs and demos); turbo's own probe |
+| `scripts/make_turbo_probes.py` | Turbo's own probe ROMs, assembled in Python (no cc65), into `$PROBES`: `turbo-cnrom-split.nes`, a CNROM bank switch mid-screen with no PPU access before it (the only case that catches a bank write the PPU is not caught up before; the collections' ROMs switch in vblank or just after a `$2002` read). Both scripts make them first |
 | `scripts/turbo-states.sh` | Save states: equal to the oracle's byte for byte at a mid-frame boundary, and interchangeable (each loads into the other), on every ROM of the case table |
 | `scripts/turbo_seeded_faults.py` | The gate proves it can fail: one-line faults of the kind catch-up makes, each applied in a worktree of HEAD and run through the gate; and one change nobody can see, which must pass |
 
@@ -108,5 +109,18 @@ $BIN/famicom-lockstep --cases $EXT/cases-rung5.tsv       --cache $EXT/refcache-m
 # ... and every other table the ladder runs, each with its own cache
 ```
 
-`scripts/cases-turbo.tsv`'s twelve MMC3 cases have no cached reference trace
-yet: `scripts/lockstep.py` makes them with the reference.
+`scripts/cases-turbo.tsv` has its own cache there, `external/refcache-turbo`:
+the reference's traces of its cases (the MMC3 ones made with `scripts/lockstep.py`
+against the reference, 12 of 12 identical on the full trace; the others copied
+from `refcache`). The cases added since (the passive boards, turbo's own probe)
+need theirs made the same way.
+
+**First run there (2026-11-28, turbo `c28d937`, before step 2):** 14 tables,
+**1,124 of 1,124** observably identical: `cases.tsv` 200, `cases-probes.tsv` 2,
+`cases-rung5.tsv` 581, `cases-fds.tsv` 6, `cases-lagrange.tsv` 1, `cases-5b.tsv` 9,
+`cases-559.tsv` 2, `cases-fds-auto.tsv` 3, `cases-machines.tsv` 33,
+`cases-peripherals.tsv` 54, `cases-host.tsv` 36, `cases-vs.tsv` 66,
+`cases-pc10.tsv` 61, `cases-turbo.tsv` 70. Reference famicom-python `b5dbd2f`
+(`src/` = `b3dbf1b`, which the caches were built from; cores 6502-python `e73f471`,
+ay8910-python `a3bb485`, ym2413-python `67fdb1e`, z80-python `b59c80b`); oracle
+famicom-rust-fast `be989fb`; nes-test-roms `95d8f62`.

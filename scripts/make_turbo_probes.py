@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Turbo's own probe ROMs, assembled here (no cc65): cases the test-ROM collections
+do not have, aimed at what catch-up can get wrong.
+
+    python3 scripts/make_turbo_probes.py [DIR]   (default external/probes)
+
+turbo-cnrom-split.nes (CNROM, mapper 3, two 8 KiB CHR banks): bank 0's tile 0 is
+solid colour 1 (red), bank 1's solid colour 2 (green); the whole nametable is tile 0.
+Each frame: wait for vblank ($2002), select bank 0, spin a timed loop that touches
+no PPU register, select bank 1 mid-screen. The picture is red above the switch and
+green below. A catch-up that does not bring the PPU up to the write before the bank
+changes (`ppu_passive`'s contract) draws it all green: the case
+`turbo_seeded_faults.py`'s catchup-no-bank-sync needs, which no collection ROM has
+(theirs switch banks in vblank, or just after a $2002 read, which catches up anyway).
+
+The listing (address: bytes  source):
+
+    C000: 78        sei
+    C001: D8        cld
+    C002: A2 FF     ldx #$FF
+    C004: 9A        txs
+    C005: A9 00     lda #0
+    C007: 8D 00 20  sta $2000        ; NMI off
+    C00A: 8D 01 20  sta $2001        ; rendering off
+    C00D: 2C 02 20  bit $2002        ; two vblanks: the PPU warms up
+    C010: 10 FB     bpl $C00D
+    C012: 2C 02 20  bit $2002
+    C015: 10 FB     bpl $C012
+    C017: A9 3F     lda #$3F         ; palette 0: black, red, green, blue
+    C019: 8D 06 20  sta $2006
+    C01C: A9 00     lda #$00
+    C01E: 8D 06 20  sta $2006
+    C021: A9 0F     lda #$0F
+    C023: 8D 07 20  sta $2007
+    C026: A9 16     lda #$16
+    C028: 8D 07 20  sta $2007
+    C02B: A9 2A     lda #$2A
+    C02D: 8D 07 20  sta $2007
+    C030: A9 12     lda #$12
+    C032: 8D 07 20  sta $2007
+    C035: A9 20     lda #$20         ; nametable 0 and its attributes: all 0
+    C037: 8D 06 20  sta $2006
+    C03A: A9 00     lda #$00
+    C03C: 8D 06 20  sta $2006
+    C03F: A2 04     ldx #4
+    C041: A0 00     ldy #0
+    C043: 8D 07 20  sta $2007
+    C046: C8        iny
+    C047: D0 FA     bne $C043
+    C049: CA        dex
+    C04A: D0 F7     bne $C043
+    C04C: 8D 05 20  sta $2005        ; scroll 0, 0
+    C04F: 8D 05 20  sta $2005
+    C052: A9 0A     lda #$0A         ; background on, left column too
+    C054: 8D 01 20  sta $2001
+    C057: 2C 02 20  bit $2002        ; main: wait for vblank
+    C05A: 10 FB     bpl $C057
+    C05C: A9 00     lda #0
+    C05E: 8D F0 FF  sta $FFF0        ; CHR bank 0 (the table byte is 0: no conflict)
+    C061: A0 0C     ldy #12          ; about 15,400 cycles: to mid-screen
+    C063: A2 00     ldx #0
+    C065: CA        dex
+    C066: D0 FD     bne $C065
+    C068: 88        dey
+    C069: D0 FA     bne $C065
+    C06B: A9 01     lda #1
+    C06D: 8D F1 FF  sta $FFF1        ; CHR bank 1, mid-screen (the table byte is 1)
+    C070: 4C 57 C0  jmp $C057
+    C073: 40        rti              ; NMI and IRQ (neither is enabled)
+    FFF0: 00 01                      ; the bank table
+    FFFA: 73 C0 00 C0 73 C0          ; NMI, RESET, IRQ
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+CNROM_SPLIT_CODE = bytes.fromhex(
+    "78 D8 A2FF 9A A900 8D0020 8D0120"
+    " 2C0220 10FB 2C0220 10FB"
+    " A93F 8D0620 A900 8D0620"
+    " A90F 8D0720 A916 8D0720 A92A 8D0720 A912 8D0720"
+    " A920 8D0620 A900 8D0620"
+    " A204 A000 8D0720 C8 D0FA CA D0F7"
+    " 8D0520 8D0520 A90A 8D0120"
+    " 2C0220 10FB A900 8DF0FF"
+    " A00C A200 CA D0FD 88 D0FA"
+    " A901 8DF1FF 4C57C0 40".replace(" ", "")
+)
+
+
+def cnrom_split() -> bytes:
+    prg = bytearray(0x4000)
+    prg[0 : len(CNROM_SPLIT_CODE)] = CNROM_SPLIT_CODE
+    assert len(CNROM_SPLIT_CODE) == 0x74, hex(len(CNROM_SPLIT_CODE))
+    prg[0x3FF0:0x3FF2] = b"\x00\x01"
+    prg[0x3FFA:0x4000] = bytes([0x73, 0xC0, 0x00, 0xC0, 0x73, 0xC0])
+    chr_rom = bytearray(0x4000)
+    chr_rom[0x0000:0x0008] = b"\xff" * 8  # bank 0, tile 0: plane 0 set: colour 1
+    chr_rom[0x2008:0x2010] = b"\xff" * 8  # bank 1, tile 0: plane 1 set: colour 2
+    header = b"NES\x1a" + bytes([1, 2, 0x30, 0x00]) + bytes(8)
+    return header + bytes(prg) + bytes(chr_rom)
+
+
+def main() -> int:
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "external/probes"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "turbo-cnrom-split.nes").write_bytes(cnrom_split())
+    print(out / "turbo-cnrom-split.nes")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

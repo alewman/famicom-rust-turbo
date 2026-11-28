@@ -14,6 +14,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 source scripts/oracle.env
+# Turbo's own probe ROMs, into $PROBES (external/probes by default).
+py=$(for c in python3 python; do "$c" --version >/dev/null 2>&1 && { echo "$c"; break; }; done)
+"$py" scripts/make_turbo_probes.py "${PROBES:-$ROOT/external/probes}" >/dev/null
 if ! git merge-base --is-ancestor "$ORACLE_REV" HEAD; then
     echo "ORACLE_REV $ORACLE_REV is not in HEAD's history: merge it or fix scripts/oracle.env" >&2
     exit 2

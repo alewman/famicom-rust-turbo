@@ -6,23 +6,45 @@ famicom-rust-fast → **famicom-rust-turbo**. Its rule: every observable identic
 to famicom-rust-fast's (README: the observable contract). This page holds the
 latest counts.
 
-## Turbo (2026-11-27)
+## Turbo (2026-11-28)
 
-Forked from famicom-rust-fast `63997c3` (the merge of famicom-rust `9b4336c`, the
-44,100 Hz taps as a table); merged from it at `be989fb` (the table as rustfmt lays
-it out). No fast path yet: the tree's `src/` is
-famicom-rust-fast's, and the counts under "Inherited" are famicom-rust-fast's.
-Step 1, the observable contract and its gate, is built
-([observable-contract.md](observable-contract.md)).
+Forked from famicom-rust-fast `63997c3`; merged from it at `be989fb`. Step 1 (the
+observable contract and its gate) is built and green on both machines; step 2 (the
+catch-up scheduler) is built and green here, not yet pushed.
 
-| Step | Command | Count (gaming PC, `JOBS=8`) |
+### Step 2: the catch-up scheduler (`3e89e42`, local)
+
+Inside `System`'s run calls the PPU runs late and is caught up only when something
+can see it: a PPU register access, a CPU write at $8000-$FFFF, and `Ppu::next_due`
+(NMI set and cleared, the frame count, the next delayed register effect). Only on
+boards that say `ppu_passive` (Banked, so NROM; UxROM, CNROM, AxROM, MMC1) with
+standard controllers, no expansion device, no Vs. mainboard; everything else keeps
+the per-cycle path. Each run call ends caught up.
+
+| Step | Command | Count (gaming PC, `JOBS=8`, turbo `3e89e42`, oracle `be989fb`) |
+| --- | --- | --- |
+| The targeted cases | `scripts/turbo-gate.sh` | 80 of 80 observably identical |
+| Seeded faults | `scripts/turbo_seeded_faults.py` | 9 of 9 as expected (8 caught; the internal change passes, the full trace differs in 80 of 80) |
+| Save states | `scripts/turbo-states.sh` | 72 of 72 equal and interchangeable |
+| The ladder's 13 tables, `--observable` | on the Linux machine | not yet run on step 2 (needs the commit there) |
+| Speed, WSL on the gaming PC | `famicom-bench`, Super Tilt Bro, 3000 frames, 5 alternating rounds | median 793 frames/s against famicom-rust-fast's 619: x1.28, the same check every round |
+| Speed, New 3DS | famicom-3ds | to measure |
+
+Seeded faults of the scheduler's own: a catch-up three dots late (65 of 80 cases),
+no catch-up before a bank write (the probe, 1 of 80), vblank's start not a catch-up
+time (23 of 80). Dropping the vblank clear instead is an equivalent mutant (the
+frame start, 340 dots on, catches the PPU up before the next rising edge), noted
+and not counted.
+
+### Step 1: the gate
+
+| Step | Command | Count |
 | --- | --- | --- |
 | The observable filter's unit test | `cargo test --release --bin famicom-lockstep` | 1 of 1 |
-| The targeted cases against the oracle | `scripts/turbo-gate.sh` | 70 of 70 observably identical (turbo `9179ae9` against famicom-rust-fast `be989fb`; first at `63997c3`) |
-| Seeded faults | `scripts/turbo_seeded_faults.py` | 6 of 6 as expected (5 caught, the internal change passes; at `63997c3`) |
-| The ladder's tables against the reference's caches, `--observable` | on the Linux machine (observable-contract.md) | not run yet |
-| Save states equal to famicom-rust-fast's and interchangeable | `scripts/turbo-states.sh` | 62 of 62 (the table's 61 ROMs and Super Tilt Bro; turbo `c28d937`, oracle `be989fb`) |
-| Fast paths | | none |
+| The targeted cases (70 then) | `scripts/turbo-gate.sh` | 70 of 70 (turbo `9179ae9`, oracle `be989fb`; first at `63997c3`) |
+| Seeded faults | `scripts/turbo_seeded_faults.py` | 6 of 6 (at `63997c3`) |
+| Save states | `scripts/turbo-states.sh` | 62 of 62 (turbo `c28d937`, oracle `be989fb`) |
+| The ladder's 13 tables and turbo's, against the reference's caches, `--observable` | on the Linux machine (observable-contract.md) | 1,124 of 1,124 (turbo `c28d937`, 2026-11-28) |
 
 ## Inherited from famicom-rust-fast
 
