@@ -174,6 +174,16 @@ with `-Zbuild-std` (it fails to fetch `hashbrown 0.17`); a current nightly would
 Equality on the observables says the worker's results match; it says nothing about the
 aliasing the design notes as unsound.
 
+**ThreadSanitizer, on the gaming PC's WSL (2026-11-28, turbo `8174749`).** `famicom-bench`
+built with `RUSTFLAGS=-Zsanitizer=thread`, `-Zbuild-std`, nightly, `--features threads`,
+run with `FAMICOM_TURBO_THREADS=1` (the `ppu` thread seen running, 2.1 s of CPU in a 3,000-frame
+run): Super Tilt Bro 300 and 3,000 frames, quantum_disco_brothers 1,500 frames,
+`turbo-cnrom-split` 600 frames. No ThreadSanitizer reports in any of them, and each check
+matches the single-threaded build's (F169E445 at 300 frames, 4C852177, C6320E4E). That is
+evidence that no data race happens at the machine level on these runs. ThreadSanitizer
+does not check Rust's aliasing rules, so the gap above stands. Miri would report it, and it
+has not been run.
+
 ### Step 1: the gate
 
 | Step | Command | Count |
