@@ -88,6 +88,11 @@ pub trait Cartridge: crate::state::Snapshot {
     fn ppu_passive(&self) -> bool {
         false
     }
+    /// (Turbo.) `irq()` is false for good: the board has no IRQ source, so the
+    /// board need not ask every cycle. False unless a board is checked and says so.
+    fn irq_never(&self) -> bool {
+        false
+    }
 
     // -- the CPU side ------------------------------------------------------
 

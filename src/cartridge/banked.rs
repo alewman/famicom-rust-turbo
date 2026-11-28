@@ -193,6 +193,10 @@ impl Cartridge for Banked {
     fn ppu_passive(&self) -> bool {
         true
     }
+    // Turbo: no IRQ source (irq() is the trait's false).
+    fn irq_never(&self) -> bool {
+        true
+    }
     fn banked_mut(&mut self) -> Option<&mut Banked> {
         Some(self)
     }

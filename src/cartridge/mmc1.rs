@@ -286,6 +286,11 @@ impl Cartridge for Mmc1 {
         true
     }
 
+    // Turbo: only NES-EVENT's timer raises IRQ.
+    fn irq_never(&self) -> bool {
+        !matches!(self.kind, Kind::Event(_))
+    }
+
     fn counts_m2(&self) -> bool {
         matches!(self.kind, Kind::Event(_))
     }

@@ -86,6 +86,9 @@ pub struct Board {
     /// (Turbo.) Catch the PPU up on the first cycle at or after this time
     /// ([`Ppu::next_due`]); `i64::MIN` while catch-up is off (every cycle).
     ppu_due: i64,
+    /// (Turbo.) The cartridge may raise IRQ (not `irq_never`); when false the
+    /// end of each cycle does not ask it.
+    cart_irq: bool,
 }
 
 impl Board {
@@ -100,6 +103,7 @@ impl Board {
         if route_audio {
             cartridge.connect_audio();
         }
+        let cart_irq = !cartridge.irq_never();
         let mut ppu = Ppu::new(timing.clone(), cartridge, machine.ppu_latch_decay_seconds);
         ppu.palette = power.palette;
         ppu.status = power.ppustatus & 0xE0;
@@ -176,6 +180,7 @@ impl Board {
             auto_disk: None,
             catch_up: false,
             ppu_due: i64::MIN,
+            cart_irq,
             machine,
         }
     }
@@ -340,7 +345,8 @@ impl Board {
         }
         // Fork: the external line tested before the cartridge's (a call);
         // both are reads without effects, so the order changes nothing.
-        let irq = self.apu.irq || self.external_irq || self.ppu.cart.irq();
+        // Turbo: a board that says irq_never is not asked (its irq() is false).
+        let irq = self.apu.irq || self.external_irq || (self.cart_irq && self.ppu.cart.irq());
         if irq != self.irq {
             self.irq = irq;
             if irq {

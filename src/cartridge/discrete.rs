@@ -52,6 +52,10 @@ impl Cartridge for UxRom {
     fn ppu_passive(&self) -> bool {
         true
     }
+    // Turbo: no IRQ source (irq() is the trait's false).
+    fn irq_never(&self) -> bool {
+        true
+    }
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
             self.b.base_cpu_write(address, value, t);
@@ -88,6 +92,10 @@ impl Cartridge for CnRom {
     // Turbo: only `cpu_write` (at $8000-$FFFF, and AxROM's outer bank at
     // $5000-$5FFF, PRG only) is its own; the PPU side is Banked's lookups.
     fn ppu_passive(&self) -> bool {
+        true
+    }
+    // Turbo: no IRQ source (irq() is the trait's false).
+    fn irq_never(&self) -> bool {
         true
     }
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
@@ -156,6 +164,10 @@ impl Cartridge for AxRom {
     // Turbo: only `cpu_write` (at $8000-$FFFF, and AxROM's outer bank at
     // $5000-$5FFF, PRG only) is its own; the PPU side is Banked's lookups.
     fn ppu_passive(&self) -> bool {
+        true
+    }
+    // Turbo: no IRQ source (irq() is the trait's false).
+    fn irq_never(&self) -> bool {
         true
     }
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
