@@ -113,6 +113,13 @@ pub struct Board {
     /// (Turbo, threads, the 3DS.) The core the worker is made on.
     #[cfg(feature = "threads")]
     worker_core: i32,
+    /// (Turbo.) The APU's get/put phase as of this cycle (it alternates every
+    /// cycle); the board reads this, never the APU's own, which may be behind.
+    put: bool,
+    /// (Turbo.) Clocks the APU owes (counted while quiet, run in order before
+    /// anything looks at it), and the last cycle time they may be counted for.
+    apu_pending: u32,
+    apu_quiet_until: i64,
 }
 
 impl Board {
@@ -224,6 +231,9 @@ impl Board {
             publish_at: 0,
             #[cfg(feature = "threads")]
             worker_core: 2,
+            put: false,
+            apu_pending: 0,
+            apu_quiet_until: i64::MIN,
             machine,
         }
     }
@@ -254,6 +264,10 @@ impl Board {
         self.refresh_prg_pages();
         self.refresh_chr_view();
         self.ppu_seen();
+        self.put = self.apu.put;
+        self.apu_pending = 0;
+        let t = self.t;
+        self.apu_reschedule(t);
         #[cfg(feature = "threads")]
         {
             self.threads_on = self.threaded && self.catch_up;
@@ -301,6 +315,30 @@ impl Board {
     #[cfg(feature = "threads")]
     pub fn worker_running(&self) -> bool {
         self.worker.is_some()
+    }
+
+    /// (Turbo.) The clocks the APU owes, run now, in order (before anything looks
+    /// at it: a register access, the end of a run).
+    #[inline(always)]
+    fn apu_flush(&mut self) {
+        let pending = self.apu_pending;
+        if pending != 0 {
+            self.apu_pending = 0;
+            for _ in 0..pending {
+                self.apu.clock();
+            }
+        }
+    }
+
+    /// (Turbo.) After the APU has run or been touched at cycle time `t`: until when
+    /// its clocks may be counted (catch-up runs only).
+    #[inline(always)]
+    fn apu_reschedule(&mut self, t: i64) {
+        self.apu_quiet_until = if self.catch_up {
+            t + self.apu.quiet_clocks() as i64 * self.cycle_ticks
+        } else {
+            i64::MIN
+        };
     }
 
     /// (Turbo, threads.) Before this side touches the PPU: the worker has run it
@@ -376,6 +414,8 @@ impl Board {
             }
             self.threads_on = false;
         }
+        self.apu_flush();
+        self.apu_quiet_until = i64::MIN;
         let t = self.t;
         self.ppu.run_to(t);
         self.ppu_seen();
@@ -475,17 +515,26 @@ impl Board {
         let skip = crate::ablation::SKIP_APU.load(std::sync::atomic::Ordering::Relaxed);
         #[cfg(not(feature = "ablation"))]
         let skip = false;
-        if !skip {
-            self.apu.clock();
+        if self.catch_up && !skip && t <= self.apu_quiet_until {
+            // Turbo: a quiet clock, counted (apu_flush runs it later, in order).
+            self.apu_pending += 1;
+            self.put = !self.put;
         } else {
-            // The get/put phase still alternates: DMA waits on it.
-            self.apu.put = !self.apu.put;
+            self.apu_flush();
+            if !skip {
+                self.apu.clock();
+            } else {
+                // The get/put phase still alternates: DMA waits on it.
+                self.apu.put = !self.apu.put;
+            }
+            self.put = self.apu.put;
+            self.apu_reschedule(t);
         }
         // Turbo, threads: the controllers are handed `&Ppu`.
         if self.strobe.is_some() || self.pad_oe >= 0 {
             self.ppu_join();
         }
-        if self.apu.put {
+        if self.put {
             if let Some(out) = self.strobe.take() {
                 for pad in self.pads.iter_mut() {
                     pad.set_strobe(out & 1 != 0, &self.ppu);
@@ -521,6 +570,7 @@ impl Board {
         let t = self.t + self.cycle_ticks;
         self.t = t;
         self.apu.clock();
+        self.put = self.apu.put;
         self.ppu.run_to(t);
         self.ppu_seen();
     }
@@ -699,7 +749,11 @@ impl Board {
         let value = if address < 0x2000 {
             self.ram[address as usize & 0x7FF]
         } else if address == 0x4015 {
-            return self.apu.read_status() | (self.internal_bus & 0x20);
+            self.apu_flush();
+            let status = self.apu.read_status();
+            let t = self.t;
+            self.apu_reschedule(t);
+            return status | (self.internal_bus & 0x20);
         } else if address == 0x4016 || address == 0x4017 {
             // Turbo, threads: the controllers are handed `&Ppu`.
             self.ppu_join();
@@ -781,7 +835,12 @@ impl Board {
         } else if address == 0x4016 {
             self.strobe = Some(value & 7);
         } else {
+            // Turbo: the APU caught up before a register write, and its quiet
+            // window taken again after.
+            self.apu_flush();
             self.apu.write(address, value);
+            let t = self.t;
+            self.apu_reschedule(t);
         }
     }
 
@@ -805,7 +864,7 @@ impl Board {
             if oam_next == 256 && oam_value.is_none() && dmc_age.is_none() {
                 return;
             }
-            let get = self.apu.put;
+            let get = self.put;
             if get && dmc_age.is_some_and(|age| age >= 2) {
                 let dmc_address = self.apu.dmc_address();
                 let t = self.begin_cycle(decoded(dmc_address, address), true);
@@ -859,7 +918,11 @@ impl Board {
         }
         let register = 0x4000 | (address & 0x1F);
         if register == 0x4015 {
-            return self.apu.read_status() | (external & 0x20);
+            self.apu_flush();
+            let status = self.apu.read_status();
+            let t = self.t;
+            self.apu_reschedule(t);
+            return status | (external & 0x20);
         }
         if register == 0x4016 || register == 0x4017 {
             let port = (register - 0x4016) as usize;

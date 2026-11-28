@@ -1015,6 +1015,39 @@ impl Apu {
         }
     }
 
+    /// (Turbo.) How many of the next clocks are sure to change nothing the board
+    /// samples between APU register accesses: the IRQ output, the DMC's DMA
+    /// request and abort. Zero unless the DMC is idle (no bytes left, its last
+    /// stop not recent, nothing pending), no countdown runs (a $4017 write, the
+    /// frame IRQ's clear, the DMC's enable hold and reload, length settling) and
+    /// the frame counter's quiet window (`quiet`, no step in it) holds them. A
+    /// board may count such clocks and run them later, in order: the same clocks,
+    /// the same sums, only later.
+    pub fn quiet_clocks(&self) -> u32 {
+        if self.pending_frame_write.is_some()
+            || self.frame_irq_clear
+            || self.enable_hold != 0
+            || self.ending != 0
+            || self.load_countdown != 0
+            || self.unsettled != 0
+            || self.dmc_request
+            || self.dmc_abort
+            || self.reload_waiting
+            || self.dmc.remaining != 0
+            // The DMC's timer may still request or abort a cycle or two after a
+            // stop (clock: `stopped_in`); well after it, it cannot.
+            || self.stopped_in + 4 >= self.apu_cycle
+        {
+            return 0;
+        }
+        let (mode5, first, end) = self.quiet;
+        let next = self.frame_cycle + 1;
+        if mode5 != self.mode5 || next < first || next >= end {
+            return 0;
+        }
+        end - next
+    }
+
     fn clock_frame_counter(&mut self) {
         if let Some(value) = self.pending_frame_write {
             self.pending_delay -= 1;

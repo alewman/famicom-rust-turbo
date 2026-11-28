@@ -82,8 +82,8 @@ FAULTS = [
     (
         "catchup-no-bank-sync",
         "src/board.rs",
-        "if ppu_register || address >= 0x8000 {",
-        "if ppu_register {",
+        "        if ppu_register || address >= 0x8000 {\n            self.ppu.run_to(t);",
+        "        if ppu_register {\n            self.ppu.run_to(t);",
         "caught",
     ),
     (
@@ -137,6 +137,29 @@ FAULTS = [
         "worker.publish(t + 4096 * self.cycle_ticks);",
         "caught",
         "threads",
+    ),
+    # APU catch-up: quiet while the DMC still has bytes, a quiet window too
+    # long (a frame-counter step inside it), $4015 read without the owed clocks.
+    (
+        "apu-quiet-dmc",
+        "src/apu.rs",
+        "            || self.dmc.remaining != 0\n",
+        "",
+        "caught",
+    ),
+    (
+        "apu-quiet-long",
+        "src/apu.rs",
+        "        end - next\n    }",
+        "        end - next + 8\n    }",
+        "caught",
+    ),
+    (
+        "apu-no-flush-4015",
+        "src/board.rs",
+        "            self.apu_flush();\n            let status = self.apu.read_status();\n            let t = self.t;\n            self.apu_reschedule(t);\n            return status | (self.internal_bus & 0x20);",
+        "            let status = self.apu.read_status();\n            let t = self.t;\n            self.apu_reschedule(t);\n            return status | (self.internal_bus & 0x20);",
+        "caught",
     ),
     (
         "internal-status-bit",
