@@ -79,7 +79,7 @@ the Linux machine as `turbo-multicore.bundle` (to `c0667c8`).
 | The board keeps the PPU's `nmi` and `frame` | `dcce516` | 80 of 80; 71 of 71 states |
 | The PPU's fetches through a CHR view | `c106adf` | 80 of 80; 72 of 72 states; fault `chr-view-stale` caught |
 | The PPU on a second core (feature `threads`, a prototype: data-race free by protocol, not yet sound under Rust's aliasing rules, see the design note) | `dea11fa`, `9df0c54`, `1b13410` | worker on: 80 of 80 three times, the NROM table 199 of 200 (AccuracyCoin's ROM not here); faults `thread-join-no-wait`, `thread-dma-unjoined`, `thread-publish-ahead` caught; Azahar: the worker ran on core 2, the threaded trace identical |
-| APU catch-up (quiet clocks counted, run later in order) | `8e85dcb` | 80 of 80; 72 of 72 states; faults `apu-quiet-dmc`, `apu-quiet-long`, `apu-no-flush-4015` |
+| APU catch-up (quiet clocks counted, run later in order) | `8e85dcb` | 80 of 80; 72 of 72 states; faults `apu-quiet-dmc`, `apu-quiet-long`, `apu-no-flush-write` (`apu-no-flush-4015` turned out an equivalent mutant) |
 
 Wall clock on the desktop, 3000 frames, alternating: the worker on is x1.46 (Super
 Tilt Bro, 1,597 against 1,095 frames/s) and x1.48 (quantum_disco_brothers, 1,823
