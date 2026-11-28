@@ -75,6 +75,11 @@ pub struct Ppu {
     pub timing: Timing,
     #[serde(skip, default = "crate::state::empty_cart")]
     pub cart: Box<dyn Cartridge>,
+    /// (Turbo.) While Some, the rendering fetches read the cartridge's PPU side
+    /// through this view instead of the cartridge object (a passive board in a
+    /// catch-up run; the board keeps it current). Not state: a cache.
+    #[serde(skip)]
+    pub chr_view: Option<crate::cartridge::banked::ChrView>,
     pub prerender_line: i32,
     pub dot_ticks: i64,
     #[serde(with = "serde_big_array::BigArray")]
@@ -170,6 +175,7 @@ impl Ppu {
             latch_decay_ticks: (latch_decay_seconds * timing.master_hz) as i64,
             timing,
             cart,
+            chr_view: None,
             ciram: [0; 0x800],
             palette: [0; 0x20],
             oam: [0; 0x100],
@@ -1222,6 +1228,22 @@ impl Ppu {
         let mut address = address;
         if let Some(octal) = self.octal.take() {
             address = (address & 0x3F00) | octal;
+        }
+        // Turbo: the same two lookups through the view (docs/multicore-design.md).
+        if let Some(view) = self.chr_view {
+            let value = match address >= 0x2000 {
+                true => match view.ciram_a10(address) {
+                    Some(a10) => self.ciram[((a10 as usize) << 10) | (address as usize & 0x3FF)],
+                    None => view.ppu_read(address).unwrap_or((address & 0xFF) as u8),
+                },
+                false => view.ppu_read(address).unwrap_or((address & 0xFF) as u8),
+            };
+            self.bus_data = value;
+            if self.refill_from_fetch {
+                self.refill_from_fetch = false;
+                self.buffer = value;
+            }
+            return value;
         }
         if address >= 0x2000 {
             if let Some(a10) = self.cart.ciram_a10(address) {

@@ -296,6 +296,11 @@ impl Cartridge for Mmc1 {
         Some((&self.b.prg, self.b.prg_offsets))
     }
 
+    // Turbo: no PPU side of its own; Banked's as a view.
+    fn chr_view(&self) -> Option<crate::cartridge::banked::ChrView> {
+        Some(self.b.chr_view())
+    }
+
     fn counts_m2(&self) -> bool {
         matches!(self.kind, Kind::Event(_))
     }

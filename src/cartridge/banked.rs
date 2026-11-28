@@ -22,6 +22,64 @@ pub use Mirroring::{
     Horizontal as HORIZONTAL, ScreenA as SCREEN_A, ScreenB as SCREEN_B, Vertical as VERTICAL,
 };
 
+/// (Turbo.) A passive board's PPU side as a value the PPU reads without the
+/// cartridge object: `base_ciram_a10` and `base_ppu_read`, line for line, over a
+/// copy of the CHR offsets and the mirroring and pointers to the CHR and
+/// four-screen VRAM bytes (docs/multicore-design.md). Taken at sync points (bank and
+/// mirroring changes are CPU writes, which are); the bytes behind the pointers are
+/// written only through $2007, a register access, also a sync point. The pointers
+/// stay valid while the cartridge does: a board retakes the view whenever a run
+/// begins (a state load, which replaces the vectors, happens between runs).
+#[derive(Clone, Copy)]
+pub struct ChrView {
+    chr: *const u8,
+    chr_len: usize,
+    chr_offsets: [usize; 8],
+    mirroring: Mirroring,
+    four_screen: bool,
+    vram: *const u8,
+    vram_len: usize,
+}
+
+// SAFETY: the bytes are read through the view only while no other thread writes
+// them (the sync-point protocol above); the view itself is plain data.
+unsafe impl Send for ChrView {}
+
+impl ChrView {
+    /// `base_ciram_a10`.
+    #[inline(always)]
+    pub fn ciram_a10(&self, address: u16) -> Option<u8> {
+        if self.four_screen {
+            return None;
+        }
+        Some(match self.mirroring {
+            VERTICAL => ((address >> 10) & 1) as u8,
+            HORIZONTAL => ((address >> 11) & 1) as u8,
+            SCREEN_A => 0,
+            SCREEN_B => 1,
+        })
+    }
+
+    /// `base_ppu_read` (bounds-checked, so a wrong offset can only panic).
+    #[inline(always)]
+    pub fn ppu_read(&self, address: u16) -> Option<u8> {
+        let a = address as usize;
+        if address < 0x2000 {
+            let i = self.chr_offsets[a >> 10] + (a & 0x3FF);
+            assert!(i < self.chr_len);
+            // SAFETY: in bounds (just checked); see the type's note.
+            return Some(unsafe { *self.chr.add(i) });
+        }
+        if self.four_screen {
+            let i = a & 0x0FFF;
+            assert!(i < self.vram_len);
+            // SAFETY: in bounds (just checked); see the type's note.
+            return Some(unsafe { *self.vram.add(i) });
+        }
+        None
+    }
+}
+
 /// PRG in four 8 KiB windows at $8000, CHR in eight 1 KiB windows, PRG-RAM at $6000.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Banked {
@@ -141,6 +199,19 @@ impl Banked {
         }
     }
 
+    /// (Turbo.) This board's PPU side as a [`ChrView`].
+    pub fn chr_view(&self) -> ChrView {
+        ChrView {
+            chr: self.chr.as_ptr(),
+            chr_len: self.chr.len(),
+            chr_offsets: self.chr_offsets,
+            mirroring: self.mirroring,
+            four_screen: self.four_screen,
+            vram: self.vram.as_ptr(),
+            vram_len: self.vram.len(),
+        }
+    }
+
     pub fn base_ciram_a10(&self, address: u16) -> Option<u8> {
         if self.four_screen {
             return None;
@@ -200,6 +271,10 @@ impl Cartridge for Banked {
     // Turbo: base_cpu_read's $8000-$FFFF arm.
     fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
         Some((&self.prg, self.prg_offsets))
+    }
+    // Turbo: base_ciram_a10 and base_ppu_read as a view.
+    fn chr_view(&self) -> Option<ChrView> {
+        Some(Banked::chr_view(self))
     }
     fn banked_mut(&mut self) -> Option<&mut Banked> {
         Some(self)

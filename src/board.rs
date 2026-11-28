@@ -246,13 +246,18 @@ impl Board {
         self.ppu_frame
     }
 
-    /// The PRG pages as the cartridge has them now (after a write to it).
+    /// The PRG pages as the cartridge has them now (after a write to it), and the
+    /// PPU's CHR view (a catch-up run on a passive board; banks and mirroring
+    /// change only on such writes).
     #[inline(always)]
     fn refresh_prg_pages(&mut self) {
         if self.prg_direct {
             if let Some((_, pages)) = self.ppu.cart.prg_rom_pages() {
                 self.prg_pages = pages;
             }
+        }
+        if self.catch_up {
+            self.ppu.chr_view = self.ppu.cart.chr_view();
         }
     }
 
@@ -265,6 +270,7 @@ impl Board {
         self.catch_up = false;
         self.ppu_due = i64::MIN;
         self.prg_direct = false;
+        self.ppu.chr_view = None;
     }
 
     /// The cycle's PPU work for an access that does not touch the PPU: run it

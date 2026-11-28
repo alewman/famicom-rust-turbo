@@ -99,6 +99,12 @@ pub trait Cartridge: crate::state::Snapshot {
     fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
         None
     }
+    /// (Turbo.) A passive board's PPU side as a view the PPU reads without the
+    /// cartridge object ([`crate::cartridge::banked::ChrView`]). None unless a
+    /// board is checked and says so.
+    fn chr_view(&self) -> Option<crate::cartridge::banked::ChrView> {
+        None
+    }
 
     // -- the CPU side ------------------------------------------------------
 

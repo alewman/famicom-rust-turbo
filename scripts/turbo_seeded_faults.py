@@ -102,6 +102,15 @@ FAULTS = [
         "",
         "caught",
     ),
+    # The CHR view (multi-core step 2): taken once per run, never retaken after a
+    # bank or mirroring write.
+    (
+        "chr-view-stale",
+        "src/board.rs",
+        "        if self.catch_up {\n            self.ppu.chr_view = self.ppu.cart.chr_view();",
+        "        if self.catch_up && self.ppu.chr_view.is_none() {\n            self.ppu.chr_view = self.ppu.cart.chr_view();",
+        "caught",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",

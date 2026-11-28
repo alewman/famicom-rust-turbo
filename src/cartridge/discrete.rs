@@ -60,6 +60,10 @@ impl Cartridge for UxRom {
     fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
         Some((&self.b.prg, self.b.prg_offsets))
     }
+    // Turbo: no PPU side of its own; Banked's as a view.
+    fn chr_view(&self) -> Option<crate::cartridge::banked::ChrView> {
+        Some(self.b.chr_view())
+    }
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
             self.b.base_cpu_write(address, value, t);
@@ -105,6 +109,10 @@ impl Cartridge for CnRom {
     // Turbo: no cpu_read of its own; Banked's $8000-$FFFF arm.
     fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
         Some((&self.b.prg, self.b.prg_offsets))
+    }
+    // Turbo: no PPU side of its own; Banked's as a view.
+    fn chr_view(&self) -> Option<crate::cartridge::banked::ChrView> {
+        Some(self.b.chr_view())
     }
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
@@ -181,6 +189,10 @@ impl Cartridge for AxRom {
     // Turbo: no cpu_read of its own; Banked's $8000-$FFFF arm.
     fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
         Some((&self.b.prg, self.b.prg_offsets))
+    }
+    // Turbo: no PPU side of its own; Banked's as a view.
+    fn chr_view(&self) -> Option<crate::cartridge::banked::ChrView> {
+        Some(self.b.chr_view())
     }
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if self.outer.is_some() && (0x5000..0x6000).contains(&address) {
