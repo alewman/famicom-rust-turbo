@@ -26,7 +26,7 @@ the per-cycle path. Each run call ends caught up.
 | The targeted cases | `scripts/turbo-gate.sh` | 80 of 80 observably identical |
 | Seeded faults | `scripts/turbo_seeded_faults.py` | 9 of 9 as expected (8 caught; the internal change passes, the full trace differs in 80 of 80) |
 | Save states | `scripts/turbo-states.sh` | 72 of 72 equal and interchangeable |
-| The ladder's 13 tables, `--observable` | on the Linux machine | not yet run on step 2 (needs the commit there) |
+| The ladder's 13 tables and turbo's, `--observable` | on the Linux machine (below) | 1,134 of 1,134 (turbo `e9ba680`, 2026-11-28) |
 | Speed, WSL on the gaming PC | `famicom-bench`, Super Tilt Bro, 3000 frames, 5 alternating rounds | median 793 frames/s against famicom-rust-fast's 619: x1.28, the same check every round |
 | Speed, New 3DS | famicom-3ds | to measure |
 
@@ -35,6 +35,39 @@ no catch-up before a bank write (the probe, 1 of 80), vblank's start not a catch
 time (23 of 80). Dropping the vblank clear instead is an equivalent mutant (the
 frame start, 340 dots on, catches the PPU up before the next rising edge), noted
 and not counted.
+
+**On the Linux machine (2026-11-28, turbo `e9ba680`, `--jobs 6`, load 45-68).**
+References as in observable-contract.md (famicom-python `b5dbd2f`; nes-test-roms
+`95d8f62`). The ten cases added for step 2 (the nine nes-test-roms ROMs and
+`turbo-probes/turbo-cnrom-split`) got their reference traces from
+`PYPY_GC_NURSERY=1M FAMICOM_REFERENCE=<famicom-python b5dbd2f checkout> python3
+scripts/lockstep.py --cases scripts/cases-turbo.tsv --only
+'other/|ppu_read_buffer|MMC1_A12|240pee|turbo-probes' --jobs 6 --reference-cache
+external/refcache-turbo`, which judged step 2's own `famicom-trace` too: 10 of 10
+identical on the full trace. Then, each table against its cache
+(`target/release/famicom-lockstep --cases T --cache C --observable`):
+
+| Table | Cache | Count |
+| --- | --- | --- |
+| `scripts/cases.tsv` (NROM test ROMs: catch-up on) | `refcache` | 200 of 200 |
+| `scripts/cases-probes.tsv` | `refcache-probes` | 2 of 2 |
+| `external/cases-rung5.tsv` | `refcache-mappers` | 581 of 581; the passive boards' dumps (mappers 0, 1, 2, 3, 7, 105, 155, 374, 470, 517) 29 of 29 |
+| `external/cases-fds.tsv` | `refcache-mappers` | 6 of 6 |
+| `external/cases-lagrange.tsv` | `refcache-mappers` | 1 of 1 |
+| `scripts/cases-5b.tsv` | `refcache-5b` | 9 of 9 |
+| `scripts/cases-559.tsv` | `refcache-559` | 2 of 2 |
+| `scripts/cases-fds-auto.tsv` | `refcache-mappers` | 3 of 3 |
+| `scripts/cases-machines.tsv` | `refcache` | 33 of 33 |
+| `scripts/cases-peripherals.tsv` | `refcache-devices` | 54 of 54 |
+| `scripts/cases-host.tsv` | `refcache-host` | 36 of 36 |
+| `scripts/cases-vs.tsv` | `refcache-vs` | 66 of 66 |
+| `scripts/cases-pc10.tsv` | `refcache-pc10` | 61 of 61 |
+| `scripts/cases-turbo.tsv` | `refcache-turbo` | 80 of 80 |
+
+Also there: `scripts/turbo-gate.sh` 80 of 80; `scripts/turbo-states.sh` 71 of 71 (the
+table's distinct ROMs) and Super Tilt Bro 1 of 1; `scripts/turbo_seeded_faults.py`
+9 of 9 as expected, the same counts as the gaming PC's. Logs:
+`external/observable/step2/`.
 
 ### Step 1: the gate
 
