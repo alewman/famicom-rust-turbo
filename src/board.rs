@@ -89,6 +89,12 @@ pub struct Board {
     /// (Turbo.) The cartridge may raise IRQ (not `irq_never`); when false the
     /// end of each cycle does not ask it.
     cart_irq: bool,
+    /// (Turbo.) A copy of the PRG ROM of a board that gives `prg_rom_pages`
+    /// (taken once: it is never written), and its pages as they stand; read
+    /// directly while `prg_direct` (catch-up on, the board passive).
+    prg_rom: Vec<u8>,
+    prg_pages: [usize; 4],
+    prg_direct: bool,
 }
 
 impl Board {
@@ -104,6 +110,10 @@ impl Board {
             cartridge.connect_audio();
         }
         let cart_irq = !cartridge.irq_never();
+        let (prg_rom, prg_pages) = match cartridge.prg_rom_pages() {
+            Some((rom, pages)) => (rom.to_vec(), pages),
+            None => (Vec::new(), [0; 4]),
+        };
         let mut ppu = Ppu::new(timing.clone(), cartridge, machine.ppu_latch_decay_seconds);
         ppu.palette = power.palette;
         ppu.status = power.ppustatus & 0xE0;
@@ -181,6 +191,9 @@ impl Board {
             catch_up: false,
             ppu_due: i64::MIN,
             cart_irq,
+            prg_rom,
+            prg_pages,
+            prg_direct: false,
             machine,
         }
     }
@@ -207,6 +220,18 @@ impl Board {
         } else {
             i64::MIN
         };
+        self.prg_direct = self.catch_up && !self.prg_rom.is_empty();
+        self.refresh_prg_pages();
+    }
+
+    /// The PRG pages as the cartridge has them now (after a write to it).
+    #[inline(always)]
+    fn refresh_prg_pages(&mut self) {
+        if self.prg_direct {
+            if let Some((_, pages)) = self.ppu.cart.prg_rom_pages() {
+                self.prg_pages = pages;
+            }
+        }
     }
 
     /// The PPU caught up to the last cycle and catch-up off: what every caller
@@ -216,6 +241,7 @@ impl Board {
         self.ppu.run_to(t);
         self.catch_up = false;
         self.ppu_due = i64::MIN;
+        self.prg_direct = false;
     }
 
     /// The cycle's PPU work for an access that does not touch the PPU: run it
@@ -432,6 +458,9 @@ impl Board {
             self.vs_write(address, value);
         }
         self.ppu.cart.cpu_write(address, value, t);
+        if address >= 0x4020 {
+            self.refresh_prg_pages();
+        }
         self.end_cycle(frame);
         if let Some(log) = self.bus_log.as_mut() {
             log.push(pack_cycle(true, address, value, t));
@@ -458,6 +487,14 @@ impl Board {
             return value;
         }
         self.ppu_follow(t);
+        // Turbo: a passive board's ROM read from the copy, as base_cpu_read
+        // would give it (no latches_reads, no Vs. mainboard on such a run).
+        if address >= 0x8000 && self.prg_direct {
+            let a = address as usize;
+            let value = self.prg_rom[self.prg_pages[(a >> 13) & 3] + (a & 0x1FFF)];
+            self.data_bus = value;
+            return value;
+        }
         if address >= 0x4020 {
             // Fork: the address tested first and the Vs. mainboard's answer out
             // of line (`vs_read`), so a home console's cartridge read has one

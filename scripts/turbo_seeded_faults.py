@@ -93,6 +93,15 @@ FAULTS = [
         "            (self.prerender_line, 1),\n",
         "caught",
     ),
+    # The direct PRG read: the pages not refreshed after a write to the
+    # cartridge (a bank switch read through the old page).
+    (
+        "prg-stale-pages",
+        "src/board.rs",
+        "        if address >= 0x4020 {\n            self.refresh_prg_pages();\n        }\n",
+        "",
+        "caught",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",

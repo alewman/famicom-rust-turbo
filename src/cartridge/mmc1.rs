@@ -291,6 +291,11 @@ impl Cartridge for Mmc1 {
         !matches!(self.kind, Kind::Event(_))
     }
 
+    // Turbo: no cpu_read of its own; Banked's $8000-$FFFF arm.
+    fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
+        Some((&self.b.prg, self.b.prg_offsets))
+    }
+
     fn counts_m2(&self) -> bool {
         matches!(self.kind, Kind::Event(_))
     }

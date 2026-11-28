@@ -93,6 +93,12 @@ pub trait Cartridge: crate::state::Snapshot {
     fn irq_never(&self) -> bool {
         false
     }
+    /// (Turbo.) A board whose CPU reads at $8000-$FFFF are its PRG ROM through
+    /// four 8 KiB pages and nothing else (no read hook, ROM never written): the
+    /// ROM and the pages' offsets now. None unless a board is checked and says so.
+    fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
+        None
+    }
 
     // -- the CPU side ------------------------------------------------------
 

@@ -197,6 +197,10 @@ impl Cartridge for Banked {
     fn irq_never(&self) -> bool {
         true
     }
+    // Turbo: base_cpu_read's $8000-$FFFF arm.
+    fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
+        Some((&self.prg, self.prg_offsets))
+    }
     fn banked_mut(&mut self) -> Option<&mut Banked> {
         Some(self)
     }
