@@ -79,6 +79,15 @@ pub trait Cartridge: crate::state::Snapshot {
     fn expansion_audio(&self) -> bool {
         false
     }
+    /// (Turbo.) Nothing on the PPU side but lookups: `ppu_read`, `ciram_a10` and
+    /// `ppu_address` change nothing and do not depend on the time, so the PPU's
+    /// fetches may run late (catch-up) as long as it is caught up before any CPU
+    /// write at $8000-$FFFF (where this board's banks and mirroring change).
+    /// False unless a board is checked and says so; a false board keeps the
+    /// inherited per-cycle path.
+    fn ppu_passive(&self) -> bool {
+        false
+    }
 
     // -- the CPU side ------------------------------------------------------
 

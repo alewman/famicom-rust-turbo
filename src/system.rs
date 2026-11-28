@@ -198,7 +198,9 @@ impl System {
     /// One instruction, interrupt entry or reset sequence; returns CPU cycles, DMA included.
     pub fn step(&mut self) -> i64 {
         let before = self.cpu.bus.t;
+        self.cpu.bus.begin_catch_up();
         self.cpu_step();
+        self.cpu.bus.end_catch_up();
         self.instructions += 1;
         (self.cpu.bus.t - before) / self.cpu.bus.cycle_ticks
     }
@@ -206,19 +208,25 @@ impl System {
     /// Run whole instructions until at least `cycles` more CPU cycles have passed.
     pub fn run_cycles(&mut self, cycles: i64) {
         let end = self.cpu.bus.t + cycles * self.cpu.bus.cycle_ticks;
+        self.cpu.bus.begin_catch_up();
         while self.cpu.bus.t < end {
             self.cpu_step();
             self.instructions += 1;
         }
+        self.cpu.bus.end_catch_up();
     }
 
     /// Run until the PPU has started `frames` more frames.
     pub fn run_frames(&mut self, frames: u64) {
         let target = self.cpu.bus.ppu.frame + frames;
+        // Turbo: the frame count is one of the times the PPU is caught up to
+        // (Ppu::next_due), so this loop stops on the instruction it always did.
+        self.cpu.bus.begin_catch_up();
         while self.cpu.bus.ppu.frame < target {
             self.cpu_step();
             self.instructions += 1;
         }
+        self.cpu.bus.end_catch_up();
     }
 
     /// Run until `done()` (checked every `check_every` instructions); false on timeout.
@@ -230,9 +238,12 @@ impl System {
     ) -> bool {
         let end = self.cpu.bus.t + max_cycles * self.cpu.bus.cycle_ticks;
         while self.cpu.bus.t < end {
+            // Turbo: caught up before `done` looks at the system.
+            self.cpu.bus.begin_catch_up();
             for _ in 0..check_every {
                 self.cpu_step();
             }
+            self.cpu.bus.end_catch_up();
             self.instructions += check_every;
             if done(self) {
                 return true;

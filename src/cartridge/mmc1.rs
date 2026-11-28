@@ -280,6 +280,12 @@ impl Mmc1 {
 impl Cartridge for Mmc1 {
     banked_field!(b);
 
+    // Turbo: everything of its own is on the CPU side (the shift register at
+    // $8000-$FFFF, the NES-EVENT timer on M2); the PPU side is Banked's lookups.
+    fn ppu_passive(&self) -> bool {
+        true
+    }
+
     fn counts_m2(&self) -> bool {
         matches!(self.kind, Kind::Event(_))
     }

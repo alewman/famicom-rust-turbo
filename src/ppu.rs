@@ -312,6 +312,36 @@ impl Ppu {
     // -- the clock ---------------------------------------------------------
 
     /// Run every dot that begins before master tick `time`.
+    /// (Turbo.) A time before which running the PPU changes nothing the board
+    /// samples between register accesses: its NMI output (set at the vblank line's
+    /// dot 1, cleared at the pre-render line's dot 1), its frame count (at line 0,
+    /// dot 0) and the next delayed register effect. A lower bound: a board that
+    /// catches the PPU up by this time sees each of them on the cycle it would
+    /// have running the PPU every cycle. Early is only slower; late would be a
+    /// bug. The odd frame's skipped dot is allowed for by one dot, and one more
+    /// dot is kept in hand.
+    pub fn next_due(&self) -> i64 {
+        let frame_dots = self.timing.lines as i64 * DOTS as i64;
+        let here = self.line as i64 * DOTS as i64 + self.dot as i64;
+        let mut due = i64::MAX;
+        for (line, dot) in [
+            (self.timing.vblank_line, 1),
+            (self.prerender_line, 1),
+            (0, 0),
+        ] {
+            let mut ahead = line as i64 * DOTS as i64 + dot - here;
+            if ahead <= 0 {
+                ahead += frame_dots;
+            }
+            // The k-th dot from here runs in run_to(t) once t > time + (k - 1) ticks.
+            due = due.min(self.time + (ahead - 3) * self.dot_ticks);
+        }
+        if let Some(&(at, _)) = self.events.first() {
+            due = due.min(at - 2 * self.dot_ticks);
+        }
+        due
+    }
+
     pub fn run_to(&mut self, time: i64) {
         let ticks = self.dot_ticks;
         while self.time < time {

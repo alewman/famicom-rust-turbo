@@ -80,6 +80,12 @@ pub struct Board {
     /// Disk changes as the program asks for them, while Some (`fds_auto.py`'s
     /// observer): called after each CPU-bus cycle, after `bus_log`.
     pub auto_disk: Option<Box<AutoDisk>>,
+    /// (Turbo.) The PPU may run late, caught up only when something can see it
+    /// ([`Board::begin_catch_up`]); off, it runs to every cycle as inherited.
+    catch_up: bool,
+    /// (Turbo.) Catch the PPU up on the first cycle at or after this time
+    /// ([`Ppu::next_due`]); `i64::MIN` while catch-up is off (every cycle).
+    ppu_due: i64,
 }
 
 impl Board {
@@ -168,7 +174,63 @@ impl Board {
             route_audio,
             bus_log: None,
             auto_disk: None,
+            catch_up: false,
+            ppu_due: i64::MIN,
             machine,
+        }
+    }
+
+    // -- turbo: the PPU caught up when something can see it ----------------
+
+    /// Catch-up on, for one run of the CPU ([`crate::System`]'s run calls), when
+    /// nothing attached can see the PPU run late: a cartridge that says it is
+    /// passive on the PPU side (`ppu_passive`), standard controllers in both ports
+    /// (the others read the picture or the PPU's time), no expansion device, no
+    /// Vs. mainboard and no disk-change observer. Otherwise nothing changes: the
+    /// PPU runs to every cycle as inherited.
+    pub fn begin_catch_up(&mut self) {
+        self.catch_up = self.ppu.cart.ppu_passive()
+            && self.expansion.is_none()
+            && self.vs.is_none()
+            && self.auto_disk.is_none()
+            && self
+                .pads
+                .iter_mut()
+                .all(|pad| pad.as_any_mut().is::<StandardController>());
+        self.ppu_due = if self.catch_up {
+            self.ppu.next_due()
+        } else {
+            i64::MIN
+        };
+    }
+
+    /// The PPU caught up to the last cycle and catch-up off: what every caller
+    /// sees after a run call is what running the PPU every cycle leaves.
+    pub fn end_catch_up(&mut self) {
+        let t = self.t;
+        self.ppu.run_to(t);
+        self.catch_up = false;
+        self.ppu_due = i64::MIN;
+    }
+
+    /// The cycle's PPU work for an access that does not touch the PPU: run it
+    /// to `t` if the board could see the difference by now, else leave it.
+    #[inline(always)]
+    fn ppu_follow(&mut self, t: i64) {
+        if t >= self.ppu_due {
+            self.ppu.run_to(t);
+            if self.catch_up {
+                self.ppu_due = self.ppu.next_due();
+            }
+        }
+    }
+
+    /// After an access that ran the PPU to `t` itself (a register, a bank
+    /// write): when it next needs to be seen may have moved.
+    #[inline(always)]
+    fn ppu_rescheduled(&mut self) {
+        if self.catch_up {
+            self.ppu_due = self.ppu.next_due();
         }
     }
 
@@ -339,14 +401,23 @@ impl Board {
         let early = self.data_bus;
         self.data_bus = value;
         self.internal_bus = value;
-        if (0x2000..0x4000).contains(&address) {
+        let ppu_register = (0x2000..0x4000).contains(&address);
+        if ppu_register {
             let register = address & 7;
             let access = t + self.ppu_access - self.ppu.write_lead(register);
             self.ppu.run_to(access);
             let phase = self.ppu.time - access;
             self.ppu.write_register(register, value, Some(early), phase);
         }
-        self.ppu.run_to(t);
+        // Turbo: caught up before a register write or a write the cartridge may
+        // take as a bank or mirroring change (a passive board's are at
+        // $8000-$FFFF), followed otherwise.
+        if ppu_register || address >= 0x8000 {
+            self.ppu.run_to(t);
+            self.ppu_rescheduled();
+        } else {
+            self.ppu_follow(t);
+        }
         if address < 0x2000 {
             self.ram[address as usize & 0x7FF] = value;
         } else if (0x4000..0x4020).contains(&address) {
@@ -373,13 +444,14 @@ impl Board {
             let value = self.ppu.read_register(register);
             self.ppu.run_to(t);
             let value = self.ppu.end_read(register, value);
+            self.ppu_rescheduled();
             if self.snoop_reads {
                 self.ppu.cart.cpu_read(address, t);
             }
             self.data_bus = value;
             return value;
         }
-        self.ppu.run_to(t);
+        self.ppu_follow(t);
         if address >= 0x4020 {
             // Fork: the address tested first and the Vs. mainboard's answer out
             // of line (`vs_read`), so a home console's cartridge read has one

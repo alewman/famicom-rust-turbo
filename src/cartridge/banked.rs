@@ -189,6 +189,10 @@ impl Cartridge for Banked {
     fn banked(&self) -> Option<&Banked> {
         Some(self)
     }
+    // Turbo: base_ppu_read and base_ciram_a10 are lookups (`&self`, the time unused).
+    fn ppu_passive(&self) -> bool {
+        true
+    }
     fn banked_mut(&mut self) -> Option<&mut Banked> {
         Some(self)
     }

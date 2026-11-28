@@ -47,6 +47,11 @@ impl UxRom {
 
 impl Cartridge for UxRom {
     banked_field!(b);
+    // Turbo: only `cpu_write` (at $8000-$FFFF, and AxROM's outer bank at
+    // $5000-$5FFF, PRG only) is its own; the PPU side is Banked's lookups.
+    fn ppu_passive(&self) -> bool {
+        true
+    }
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
             self.b.base_cpu_write(address, value, t);
@@ -80,6 +85,11 @@ impl CnRom {
 
 impl Cartridge for CnRom {
     banked_field!(b);
+    // Turbo: only `cpu_write` (at $8000-$FFFF, and AxROM's outer bank at
+    // $5000-$5FFF, PRG only) is its own; the PPU side is Banked's lookups.
+    fn ppu_passive(&self) -> bool {
+        true
+    }
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
             self.b.base_cpu_write(address, value, t);
@@ -143,6 +153,11 @@ impl AxRom {
 
 impl Cartridge for AxRom {
     banked_field!(b);
+    // Turbo: only `cpu_write` (at $8000-$FFFF, and AxROM's outer bank at
+    // $5000-$5FFF, PRG only) is its own; the PPU side is Banked's lookups.
+    fn ppu_passive(&self) -> bool {
+        true
+    }
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if self.outer.is_some() && (0x5000..0x6000).contains(&address) {
             self.outer = Some(value as i64);
