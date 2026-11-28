@@ -355,9 +355,14 @@ impl Ppu {
                     .first()
                     .is_none_or(|&(due, _)| due > self.time + ticks)
             {
-                self.time += ticks;
-                self.dot = dot + 1;
-                self.pixel_dot(line, dot + 1);
+                // Turbo (step 3a): the run of pixel dots up to `time`, the next
+                // delayed effect and dot 256, in one loop (`pixel_span`).
+                let mut dots = (time - self.time + ticks - 1).div_euclid(ticks);
+                if let Some(&(due, _)) = self.events.first() {
+                    dots = dots.min((due - self.time - 1).div_euclid(ticks));
+                }
+                let last = (dot as i64 + dots).min(WIDTH as i64) as i32;
+                self.pixel_span(line, dot + 1, last);
                 continue;
             }
             if (1..DOTS - 4).contains(&dot)
@@ -534,6 +539,55 @@ impl Ppu {
         if dot == WIDTH as i32 {
             self.increment_y();
         }
+    }
+
+    /// Turbo (step 3a): pixel dots `first..=last` of a visible line, each as
+    /// `step` then `pixel_dot` would do it, in one loop: `run_to` checked that
+    /// `pixel_dot_ready` holds for the first, and nothing inside can change what
+    /// it tests (no register access reaches the PPU mid-span; a delayed effect
+    /// due inside is applied on its dot, as `step` does: the only one that can
+    /// arise is sprite overflow, which `evaluate` schedules). The pixels are
+    /// drawn directly and `set_pixel`'s records of the last two are written once
+    /// at the end, as `fill_backdrop` does.
+    fn pixel_span(&mut self, line: i32, first: i32, last: i32) {
+        let ticks = self.dot_ticks;
+        let base = line as usize * WIDTH;
+        let emphasis = ((self.mask & 0xE0) as u16) << 1;
+        let grey: u16 = if self.mask & 0x01 != 0 { 0x30 } else { 0xFF };
+        let evaluating = self.mask & 0x18 != 0;
+        let (mut before, mut newest) = (
+            (self.last_pixel, self.last_value, self.last_pixel_time),
+            (self.last_pixel, self.last_value, self.last_pixel_time),
+        );
+        for dot in first..=last {
+            self.time += ticks;
+            while let Some(&(due, event)) = self.events.first() {
+                if due > self.time {
+                    break;
+                }
+                self.events.remove(0);
+                self.apply(event);
+            }
+            self.dot = dot;
+            if evaluating {
+                self.evaluate(line, dot);
+            }
+            let x = (dot - 2) as usize;
+            let value = self.pixel_value(x);
+            self.picture[base + x] = (value as u16 & grey) | emphasis;
+            before = newest;
+            newest = ((base + x) as i64, value, self.time);
+            self.shift();
+            if dot == 63 || dot == 255 {
+                self.oam2_frozen = false;
+            }
+            self.background_fetch(dot);
+            if dot == WIDTH as i32 {
+                self.increment_y();
+            }
+        }
+        (self.prev_pixel, self.prev_value, self.prev_pixel_time) = before;
+        (self.last_pixel, self.last_value, self.last_pixel_time) = newest;
     }
 
     /// The rest of `_step` once the dot and line are known.
@@ -822,6 +876,13 @@ impl Ppu {
     }
 
     fn pixel(&mut self, line: i32, x: usize) {
+        let value = self.pixel_value(x);
+        self.set_pixel(line, x, value);
+    }
+
+    /// Pixel `x`'s palette value (sprite 0's hit noted), not yet drawn.
+    #[inline(always)]
+    fn pixel_value(&mut self, x: usize) -> u8 {
         let mux = self.mux;
         let mut bg: u8 = 0;
         if mux & 0x08 != 0 && (x >= 8 || mux & 0x02 != 0) {
@@ -845,8 +906,7 @@ impl Ppu {
         } else {
             bg
         };
-        let value = self.palette[index as usize];
-        self.set_pixel(line, x, value);
+        self.palette[index as usize]
     }
 
     /// Record pixel `x` of `line` as computed now, and draw it.
