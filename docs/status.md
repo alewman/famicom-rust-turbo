@@ -36,6 +36,29 @@ time (23 of 80). Dropping the vblank clear instead is an equivalent mutant (the
 frame start, 340 dots on, catches the PPU up before the next rising edge), noted
 and not counted.
 
+### The board's per-cycle overhead and the 3DS's own shares (local)
+
+`50b99d0`: a board with no IRQ source (`irq_never`) is not asked for its IRQ line
+every cycle. `8434cce`: a passive board's ROM reads come from a copy of its PRG ROM
+(`prg_rom_pages`), the pages refreshed after writes to the cartridge (seeded fault
+`prg-stale-pages`, caught). Desktop: +2.4% and within noise; New 3DS: 18.36 to
+18.59 frames/s together (+1.3%), the trace identical.
+
+The 3DS has no profiler; feature `ablation` (measurement only) leaves a part's work
+out, and the time saved is its share. Super Tilt Bro (PAL, 50 Hz), 600 frames, New
+3DS, turbo `8434cce` plus the ablation fix `f2e2b7f`:
+
+| Run | Frames/s | Share of the time |
+| --- | ---: | --- |
+| Exact (check 25C63A23, trace identical) | 18.59 (0.372x real time) | |
+| Without the APU | 22.98 | APU about 19% |
+| Without composing and drawing pixels | 20.20 | pixels about 8% |
+| Without both | 25.44 (0.51x) | together about 27% |
+
+The desktop's shares are close (APU 22%, pixels 7%), so its profile is a fair guide
+to the ARM11's for this board. Most of the time (about 73%) is the CPU, the bus and
+the board per cycle, and the PPU's fetches, sprite evaluation and scrolling.
+
 ### Step 3a: the pixel dots as a span (`31fe819`, `be3636c`, local)
 
 `pixel_span` runs a visible line's pixel dots (2-256) in one loop, the readiness
