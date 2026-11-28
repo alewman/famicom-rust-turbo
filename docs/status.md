@@ -36,6 +36,20 @@ time (23 of 80). Dropping the vblank clear instead is an equivalent mutant (the
 frame start, 340 dots on, catches the PPU up before the next rising edge), noted
 and not counted.
 
+### Step 3a: the pixel dots as a span (`31fe819`, `be3636c`, local)
+
+`pixel_span` runs a visible line's pixel dots (2-256) in one loop, the readiness
+tests made once and `set_pixel`'s records of the last two pixels written at the
+end; and the pixel dot now runs on PAL's visible lines (the fork refused every
+dot of a machine with an OAM refresh, so every PAL dot took the general path).
+
+| Step | Count (gaming PC, turbo `be3636c`, oracle `be989fb`) |
+| --- | --- |
+| `scripts/turbo-gate.sh` | 80 of 80 observably identical |
+| `scripts/turbo-states.sh` | 72 of 72 equal and interchangeable |
+| Speed, WSL, 3000 frames, 5 alternating rounds, median | Super Tilt Bro (PAL): 1,024 frames/s against famicom-rust-fast's 626, x1.63 (step 2 alone x1.27); quantum_disco_brothers (NTSC, CNROM): 1,174 against 762, x1.54; the same check every round |
+| Speed, New 3DS | to measure |
+
 ### Step 1: the gate
 
 | Step | Command | Count |
