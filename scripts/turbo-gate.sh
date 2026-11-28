@@ -29,7 +29,9 @@ elif [ "$(git -C "$src" rev-parse HEAD)" != "$ORACLE_REV" ]; then
 fi
 cargo build -q --release --bin famicom-trace --manifest-path "$src/Cargo.toml" \
     --target-dir "$ROOT/external/oracle-target"
-cargo build -q --release --bin famicom-trace --bin famicom-lockstep
+# TURBO_FEATURES (e.g. "threads", with FAMICOM_TURBO_THREADS=1) builds this tree's
+# famicom-trace with them, to gate a capability as the default build is gated.
+cargo build -q --release --bin famicom-trace --bin famicom-lockstep ${TURBO_FEATURES:+--features "$TURBO_FEATURES"}
 exe=""
 [ -f target/release/famicom-trace.exe ] && exe=".exe"
 echo "turbo $(git rev-parse --short HEAD) against famicom-rust-fast ${ORACLE_REV:0:7}"

@@ -31,6 +31,8 @@ pub mod system;
 pub mod testrom;
 pub mod video;
 pub mod vs;
+#[cfg(feature = "threads")]
+pub mod worker;
 
 pub use board::Board;
 pub use machine::Machine;

@@ -100,6 +100,16 @@ pub struct Board {
     /// CPU side reads these, never the PPU's own (docs/multicore-design.md).
     ppu_nmi: bool,
     ppu_frame: u64,
+    /// (Turbo, feature `threads`, prototype.) The PPU's pending work on another
+    /// core (worker.rs): `threaded` the host's choice, `threads_on` this run's.
+    #[cfg(feature = "threads")]
+    worker: Option<crate::worker::PpuWorker>,
+    #[cfg(feature = "threads")]
+    threaded: bool,
+    #[cfg(feature = "threads")]
+    threads_on: bool,
+    #[cfg(feature = "threads")]
+    publish_at: i64,
 }
 
 impl Board {
@@ -201,6 +211,14 @@ impl Board {
             prg_direct: false,
             ppu_nmi: false,
             ppu_frame: 0,
+            #[cfg(feature = "threads")]
+            worker: None,
+            #[cfg(feature = "threads")]
+            threaded: std::env::var_os("FAMICOM_TURBO_THREADS").is_some(),
+            #[cfg(feature = "threads")]
+            threads_on: false,
+            #[cfg(feature = "threads")]
+            publish_at: 0,
             machine,
         }
     }
@@ -229,7 +247,53 @@ impl Board {
         };
         self.prg_direct = self.catch_up && !self.prg_rom.is_empty();
         self.refresh_prg_pages();
+        self.refresh_chr_view();
         self.ppu_seen();
+        #[cfg(feature = "threads")]
+        {
+            self.threads_on = self.threaded && self.catch_up;
+            if self.threads_on {
+                let worker = self
+                    .worker
+                    .get_or_insert_with(crate::worker::PpuWorker::new);
+                worker.start(&mut self.ppu);
+                self.publish_at = self.t;
+            }
+        }
+    }
+
+    /// (Turbo, feature `threads`.) Run the PPU's pending work on a second core in
+    /// catch-up runs (the host's choice; FAMICOM_TURBO_THREADS sets it too).
+    #[cfg(feature = "threads")]
+    pub fn set_threaded(&mut self, on: bool) {
+        self.threaded = on;
+    }
+
+    /// (Turbo, threads.) Before this side touches the PPU: the worker has run it
+    /// to the last published target and stays put until the next publish.
+    #[inline(always)]
+    fn ppu_join(&mut self) {
+        #[cfg(feature = "threads")]
+        if self.threads_on {
+            if let Some(worker) = &self.worker {
+                worker.join();
+            }
+        }
+    }
+
+    /// (Turbo, threads.) Let the worker run the PPU to `t` (called only while
+    /// `t` is before `ppu_due`), every so many cycles.
+    #[inline(always)]
+    fn ppu_publish(&mut self, t: i64) {
+        #[cfg(feature = "threads")]
+        if self.threads_on && t >= self.publish_at {
+            self.publish_at = t + 64 * self.cycle_ticks;
+            if let Some(worker) = &mut self.worker {
+                worker.publish(t);
+            }
+        }
+        #[cfg(not(feature = "threads"))]
+        let _ = t;
     }
 
     /// Copy what the CPU side reads of the PPU (its NMI output, its frame count)
@@ -256,6 +320,13 @@ impl Board {
                 self.prg_pages = pages;
             }
         }
+    }
+
+    /// The PPU's CHR view as the cartridge has it now: when a run begins and
+    /// after a write at $8000-$FFFF (a passive board's banks and mirroring change
+    /// only there; its writes below, PRG RAM and AxROM's outer PRG bank, cannot).
+    #[inline(always)]
+    fn refresh_chr_view(&mut self) {
         if self.catch_up {
             self.ppu.chr_view = self.ppu.cart.chr_view();
         }
@@ -264,6 +335,13 @@ impl Board {
     /// The PPU caught up to the last cycle and catch-up off: what every caller
     /// sees after a run call is what running the PPU every cycle leaves.
     pub fn end_catch_up(&mut self) {
+        #[cfg(feature = "threads")]
+        if self.threads_on {
+            if let Some(worker) = &mut self.worker {
+                worker.stop();
+            }
+            self.threads_on = false;
+        }
         let t = self.t;
         self.ppu.run_to(t);
         self.ppu_seen();
@@ -278,11 +356,14 @@ impl Board {
     #[inline(always)]
     fn ppu_follow(&mut self, t: i64) {
         if t >= self.ppu_due {
+            self.ppu_join();
             self.ppu.run_to(t);
             self.ppu_seen();
             if self.catch_up {
                 self.ppu_due = self.ppu.next_due();
             }
+        } else {
+            self.ppu_publish(t);
         }
     }
 
@@ -365,6 +446,10 @@ impl Board {
         } else {
             // The get/put phase still alternates: DMA waits on it.
             self.apu.put = !self.apu.put;
+        }
+        // Turbo, threads: the controllers are handed `&Ppu`.
+        if self.strobe.is_some() || self.pad_oe >= 0 {
+            self.ppu_join();
         }
         if self.apu.put {
             if let Some(out) = self.strobe.take() {
@@ -477,6 +562,9 @@ impl Board {
         self.data_bus = value;
         self.internal_bus = value;
         let ppu_register = (0x2000..0x4000).contains(&address);
+        if ppu_register || address >= 0x8000 {
+            self.ppu_join();
+        }
         if ppu_register {
             let register = address & 7;
             let access = t + self.ppu_access - self.ppu.write_lead(register);
@@ -504,6 +592,9 @@ impl Board {
         if address >= 0x4020 {
             self.refresh_prg_pages();
         }
+        if address >= 0x8000 {
+            self.refresh_chr_view();
+        }
         self.end_cycle(frame);
         if let Some(log) = self.bus_log.as_mut() {
             log.push(pack_cycle(true, address, value, t));
@@ -518,6 +609,7 @@ impl Board {
     fn read(&mut self, address: u16, t: i64) -> u8 {
         if (0x2000..0x4000).contains(&address) {
             let register = address & 7;
+            self.ppu_join();
             self.ppu.run_to(t + self.ppu_access);
             let value = self.ppu.read_register(register);
             self.ppu.run_to(t);
@@ -575,6 +667,8 @@ impl Board {
         } else if address == 0x4015 {
             return self.apu.read_status() | (self.internal_bus & 0x20);
         } else if address == 0x4016 || address == 0x4017 {
+            // Turbo, threads: the controllers are handed `&Ppu`.
+            self.ppu_join();
             let port = (address - 0x4016) as usize;
             self.pad_oe = port as i32;
             if port == 1 {
@@ -661,6 +755,8 @@ impl Board {
 
     /// OAM and DMC DMA, run inside the CPU's stalled read of `address`.
     fn dma(&mut self, address: u16, frame: &mut Frame) {
+        // Turbo, threads: the DMA's cycles touch the PPU ($2004, the run_to's).
+        self.ppu_join();
         let page = self.oam_dma_page.take();
         let mut oam_next: u32 = if page.is_some() { 0 } else { 256 };
         let mut oam_value: Option<u8> = None;
@@ -695,6 +791,9 @@ impl Board {
                 let value = oam_value.take().unwrap();
                 let t = self.begin_cycle(0x2004, false);
                 self.data_bus = value;
+                // Turbo, threads: the DMA's own reads publish (ppu_follow), so the
+                // worker may be running again: joined before every touch.
+                self.ppu_join();
                 self.ppu.run_to(t + self.ppu_access);
                 self.ppu.oam_dma_write(value);
                 self.ppu.run_to(t);
@@ -718,6 +817,7 @@ impl Board {
         };
         if halted & 0xFFE0 != 0x4000 {
             if (0x4000..0x4020).contains(&address) {
+                self.ppu_join();
                 self.ppu.run_to(t);
                 self.ppu_seen();
             }

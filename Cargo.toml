@@ -44,6 +44,10 @@ profile = ["dep:libc"]
 # out (src/lib.rs `ablation`), so a device without a profiler shows each part's
 # share by how much faster a run goes without it. The output is wrong with them on.
 ablation = []
+# (Turbo, PROTOTYPE.) The PPU's pending work on a second core (src/worker.rs,
+# docs/multicore-design.md); a run uses it when FAMICOM_TURBO_THREADS is set or the
+# host turns it on. Off by default: its soundness argument is not yet complete.
+threads = []
 
 [[bin]]
 name = "famicom-profile"
