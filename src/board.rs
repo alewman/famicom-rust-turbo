@@ -329,6 +329,9 @@ impl Board {
         let skip = false;
         if !skip {
             self.apu.clock();
+        } else {
+            // The get/put phase still alternates: DMA waits on it.
+            self.apu.put = !self.apu.put;
         }
         if self.apu.put {
             if let Some(out) = self.strobe.take() {

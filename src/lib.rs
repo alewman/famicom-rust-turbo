@@ -75,7 +75,8 @@ pub fn reference_checkout() -> std::path::PathBuf {
 #[cfg(feature = "ablation")]
 pub mod ablation {
     use std::sync::atomic::AtomicBool;
-    /// The APU is not clocked (its IRQs, DMC and sound stop).
+    /// The APU is not clocked (its IRQs, DMC and sound stop; only its get/put
+    /// phase alternates, which the DMA waits on).
     pub static SKIP_APU: AtomicBool = AtomicBool::new(false);
     /// `pixel_span` does not compose or draw its pixels (the fetches, sprite
     /// evaluation and scrolling still run).
