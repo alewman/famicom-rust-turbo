@@ -106,6 +106,34 @@ dot of a machine with an OAM refresh, so every PAL dot took the general path).
 | Speed, WSL, 3000 frames, 5 alternating rounds, median | Super Tilt Bro (PAL): 1,024 frames/s against famicom-rust-fast's 626, x1.63 (step 2 alone x1.27); quantum_disco_brothers (NTSC, CNROM): 1,174 against 762, x1.54; the same check every round |
 | Speed, New 3DS (804 MHz + L2) | Super Tilt Bro (PAL, 50 Hz), 600 frames: 18.36 frames/s, 0.367x real time, against famicom-rust-fast's 11.66: x1.57 (step 2 x1.21); check 25C63A23 and the per-frame trace identical to the desktop's |
 
+### Multi-core prototype on the Linux machine (turbo `c0667c8`, 2026-11-28, local)
+
+docs/multicore-design.md describes it. `--jobs 4`, load 45-78; the references, caches and
+commands as step 2's Linux run (`external/observable/mc-*`).
+
+| Gate | Count |
+| --- | --- |
+| Default build, the 13 tables and `cases-turbo.tsv`, `--observable` | 1,134 of 1,134 (rung 5 581, its passive boards' dumps 29) |
+| Worker on (`famicom-trace` built `--features threads`, `FAMICOM_TURBO_THREADS=1`, two threads per trace process seen), the same tables | 1,134 of 1,134 (rung 5 581, passive 29) |
+| Worker on, the passive dumps and `cases-turbo.tsv` again, twice | 29 of 29 and 80 of 80, both times |
+| `scripts/turbo-gate.sh` (default build) | 80 of 80 |
+| `scripts/turbo-states.sh` (default build) | 71 of 71; Super Tilt Bro 1 of 1 |
+| `scripts/turbo_seeded_faults.py` | 14 of 14 as expected, one of them by hand (below) |
+
+The script stopped at `catchup-no-bank-sync`: its text `if ppu_register || address >= 0x8000 {`
+now occurs twice in `src/board.rs` (`ppu_join()` sits under the same condition), so it
+refuses to choose. The fault was applied by hand to the second, the catch-up before a
+cartridge write, and judged the same way: caught, 1 of 80 (`turbo-probes/turbo-cnrom-split`,
+`pic` differs on slice 3). The script's text needs the surrounding comment to be unique.
+The other 13 ran through the script (`--only` each): `chr-view-stale` 1 of 80 (the probe),
+`thread-join-no-wait` 65, `thread-dma-unjoined` 14, `thread-publish-ahead` 65, the rest
+as at step 3a.
+
+Not tried: ThreadSanitizer. The installed nightly (1.78, 2024-02) cannot build this lock file
+with `-Zbuild-std` (it fails to fetch `hashbrown 0.17`); a current nightly would be needed.
+Equality on the observables says the worker's results match; it says nothing about the
+aliasing the design notes as unsound.
+
 ### Step 1: the gate
 
 | Step | Command | Count |
