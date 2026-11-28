@@ -10,9 +10,9 @@ latest counts.
 
 Forked from famicom-rust-fast `63997c3`; merged from it at `be989fb`. Step 1 (the
 observable contract and its gate) is built and green on both machines; step 2 (the
-catch-up scheduler) is built and green here, not yet pushed.
+catch-up scheduler) is green on both machines and pushed; what follows it is local, gated on the gaming PC, not yet on the Linux machine.
 
-### Step 2: the catch-up scheduler (`3e89e42`, local)
+### Step 2: the catch-up scheduler (`3e89e42`; pushed with its Linux run, `dc37416`)
 
 Inside `System`'s run calls the PPU runs late and is caught up only when something
 can see it: a PPU register access, a CPU write at $8000-$FFFF, and `Ppu::next_due`
@@ -26,7 +26,7 @@ the per-cycle path. Each run call ends caught up.
 | The targeted cases | `scripts/turbo-gate.sh` | 80 of 80 observably identical |
 | Seeded faults | `scripts/turbo_seeded_faults.py` | 9 of 9 as expected (8 caught; the internal change passes, the full trace differs in 80 of 80) |
 | Save states | `scripts/turbo-states.sh` | 72 of 72 equal and interchangeable |
-| The ladder's 13 tables, `--observable` | on the Linux machine | not yet run on step 2 (needs the commit there) |
+| The ladder's 13 tables and turbo's, `--observable` | on the Linux machine (below) | 1,134 of 1,134 (turbo `e9ba680`, 2026-11-28) |
 | Speed, WSL on the gaming PC | `famicom-bench`, Super Tilt Bro, 3000 frames, 5 alternating rounds | median 793 frames/s against famicom-rust-fast's 619: x1.28, the same check every round |
 | Speed, New 3DS (804 MHz + L2) | famicom-3ds, Super Tilt Bro, 600 frames | 14.08 frames/s, 0.234x real time, against famicom-rust-fast's 11.66 (0.194x): x1.21; check 25C63A23 and the per-frame trace identical to the desktop's |
 
@@ -35,6 +35,39 @@ no catch-up before a bank write (the probe, 1 of 80), vblank's start not a catch
 time (23 of 80). Dropping the vblank clear instead is an equivalent mutant (the
 frame start, 340 dots on, catches the PPU up before the next rising edge), noted
 and not counted.
+
+**On the Linux machine (2026-11-28, turbo `e9ba680`, `--jobs 6`, load 45-68).**
+References as in observable-contract.md (famicom-python `b5dbd2f`; nes-test-roms
+`95d8f62`). The ten cases added for step 2 (the nine nes-test-roms ROMs and
+`turbo-probes/turbo-cnrom-split`) got their reference traces from
+`PYPY_GC_NURSERY=1M FAMICOM_REFERENCE=<famicom-python b5dbd2f checkout> python3
+scripts/lockstep.py --cases scripts/cases-turbo.tsv --only
+'other/|ppu_read_buffer|MMC1_A12|240pee|turbo-probes' --jobs 6 --reference-cache
+external/refcache-turbo`, which judged step 2's own `famicom-trace` too: 10 of 10
+identical on the full trace. Then, each table against its cache
+(`target/release/famicom-lockstep --cases T --cache C --observable`):
+
+| Table | Cache | Count |
+| --- | --- | --- |
+| `scripts/cases.tsv` (NROM test ROMs: catch-up on) | `refcache` | 200 of 200 |
+| `scripts/cases-probes.tsv` | `refcache-probes` | 2 of 2 |
+| `external/cases-rung5.tsv` | `refcache-mappers` | 581 of 581; the passive boards' dumps (mappers 0, 1, 2, 3, 7, 105, 155, 374, 470, 517) 29 of 29 |
+| `external/cases-fds.tsv` | `refcache-mappers` | 6 of 6 |
+| `external/cases-lagrange.tsv` | `refcache-mappers` | 1 of 1 |
+| `scripts/cases-5b.tsv` | `refcache-5b` | 9 of 9 |
+| `scripts/cases-559.tsv` | `refcache-559` | 2 of 2 |
+| `scripts/cases-fds-auto.tsv` | `refcache-mappers` | 3 of 3 |
+| `scripts/cases-machines.tsv` | `refcache` | 33 of 33 |
+| `scripts/cases-peripherals.tsv` | `refcache-devices` | 54 of 54 |
+| `scripts/cases-host.tsv` | `refcache-host` | 36 of 36 |
+| `scripts/cases-vs.tsv` | `refcache-vs` | 66 of 66 |
+| `scripts/cases-pc10.tsv` | `refcache-pc10` | 61 of 61 |
+| `scripts/cases-turbo.tsv` | `refcache-turbo` | 80 of 80 |
+
+Also there: `scripts/turbo-gate.sh` 80 of 80; `scripts/turbo-states.sh` 71 of 71 (the
+table's distinct ROMs) and Super Tilt Bro 1 of 1; `scripts/turbo_seeded_faults.py`
+9 of 9 as expected, the same counts as the gaming PC's. Logs:
+`external/observable/step2/`.
 
 ### The board's per-cycle overhead and the 3DS's own shares (local)
 
@@ -71,7 +104,7 @@ dot of a machine with an OAM refresh, so every PAL dot took the general path).
 | `scripts/turbo-gate.sh` | 80 of 80 observably identical |
 | `scripts/turbo-states.sh` | 72 of 72 equal and interchangeable |
 | Speed, WSL, 3000 frames, 5 alternating rounds, median | Super Tilt Bro (PAL): 1,024 frames/s against famicom-rust-fast's 626, x1.63 (step 2 alone x1.27); quantum_disco_brothers (NTSC, CNROM): 1,174 against 762, x1.54; the same check every round |
-| Speed, New 3DS (804 MHz + L2) | Super Tilt Bro, 600 frames: 18.36 frames/s, 0.306x real time, against famicom-rust-fast's 11.66: x1.57 (step 2 x1.21); check 25C63A23 and the per-frame trace identical to the desktop's |
+| Speed, New 3DS (804 MHz + L2) | Super Tilt Bro (PAL, 50 Hz), 600 frames: 18.36 frames/s, 0.367x real time, against famicom-rust-fast's 11.66: x1.57 (step 2 x1.21); check 25C63A23 and the per-frame trace identical to the desktop's |
 
 ### Step 1: the gate
 
