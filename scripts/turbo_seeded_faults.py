@@ -111,6 +111,33 @@ FAULTS = [
         "        if self.catch_up && self.ppu.chr_view.is_none() {\n            self.ppu.chr_view = self.ppu.cart.chr_view();",
         "caught",
     ),
+    # The worker (feature `threads`, run with FAMICOM_TURBO_THREADS=1): a join that
+    # does not wait, the DMA's OAM write touching the PPU unjoined (the bug the
+    # first threaded gate found), a target published ahead of the CPU's time.
+    (
+        "thread-join-no-wait",
+        "src/worker.rs",
+        "while self.shared.done.load(Ordering::Acquire) < target {",
+        "while false && self.shared.done.load(Ordering::Acquire) < target {",
+        "caught",
+        "threads",
+    ),
+    (
+        "thread-dma-unjoined",
+        "src/board.rs",
+        "                self.ppu_join();\n                self.ppu.run_to(t + self.ppu_access);\n                self.ppu.oam_dma_write(value);",
+        "                self.ppu.run_to(t + self.ppu_access);\n                self.ppu.oam_dma_write(value);",
+        "caught",
+        "threads",
+    ),
+    (
+        "thread-publish-ahead",
+        "src/board.rs",
+        "worker.publish(t);",
+        "worker.publish(t + 4096 * self.cycle_ticks);",
+        "caught",
+        "threads",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",
@@ -145,7 +172,9 @@ def main() -> int:
     target = ROOT / "external/faults-target"
 
     results = []
-    for name, file, text, replacement, expected in FAULTS:
+    for fault in FAULTS:
+        name, file, text, replacement, expected = fault[:5]
+        features = fault[5] if len(fault) > 5 else None
         if args.only and args.only not in name:
             continue
         run(["git", "checkout", "-q", "--detach", "--force", head], cwd=work)
@@ -156,13 +185,20 @@ def main() -> int:
             return 2
         path.write_text(source.replace(text, replacement), encoding="utf-8", newline="")
         build = run(["cargo", "build", "-q", "--release", "--bin", "famicom-trace",
-                     "--manifest-path", str(work / "Cargo.toml"), "--target-dir", str(target)])
+                     "--manifest-path", str(work / "Cargo.toml"), "--target-dir", str(target)]
+                    + (["--features", features] if features else []))
+        # A fault in a capability's code is judged with the capability on.
+        env = dict(os.environ)
+        if features == "threads":
+            env["FAMICOM_TURBO_THREADS"] = "1"
+        else:
+            env.pop("FAMICOM_TURBO_THREADS", None)
         if build.returncode != 0:
             print(f"{name}: build failed\n{build.stderr[-2000:]}")
             return 2
         gate = run([str(lockstep), "--cases", args.cases, "--oracle", str(oracle),
                     "--trace", str(target / f"release/famicom-trace{EXE}"),
-                    "--observable", "--jobs", str(args.jobs)])
+                    "--observable", "--jobs", str(args.jobs)], env=env)
         # One line per case (a difference continues on an indented line), then the total.
         cases = [l for l in gate.stdout.strip().splitlines()[:-1] if not l.startswith(" ")]
         differing = [l for l in cases if "observably identical" not in l]
