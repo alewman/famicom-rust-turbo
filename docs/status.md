@@ -9,16 +9,19 @@ latest counts.
 ## Turbo (2026-11-27)
 
 Forked from famicom-rust-fast `63997c3` (the merge of famicom-rust `9b4336c`, the
-44,100 Hz taps as a table). Nothing of turbo's own is built yet: no observable
-contract document, no cut-down gate, no fast path. Until there is, this tree is
-famicom-rust-fast's and the counts below are famicom-rust-fast's, inherited.
+44,100 Hz taps as a table). No fast path yet: the tree's `src/` is
+famicom-rust-fast's, and the counts under "Inherited" are famicom-rust-fast's.
+Step 1, the observable contract and its gate, is built
+([observable-contract.md](observable-contract.md)).
 
-| Step | State |
-| --- | --- |
-| `docs/observable-contract.md` | to write (step 1) |
-| The cut-down lockstep (observables only) | to build (step 1) |
-| The targeted suite ($2002 at vblank, sprite 0, MMC3 A12, DMC DMA) | to build (step 1) |
-| Fast paths | none |
+| Step | Command | Count (gaming PC, `JOBS=8`) |
+| --- | --- | --- |
+| The observable filter's unit test | `cargo test --release --bin famicom-lockstep` | 1 of 1 |
+| The targeted cases against the oracle (famicom-rust-fast `63997c3`) | `scripts/turbo-gate.sh` | 70 of 70 observably identical |
+| Seeded faults | `scripts/turbo_seeded_faults.py` | 6 of 6 as expected (5 caught, the internal change passes) |
+| The ladder's tables against the reference's caches, `--observable` | on the Linux machine (observable-contract.md) | not run yet |
+| Save states equal to famicom-rust-fast's | (a tool to build) | owed before the first fast path |
+| Fast paths | | none |
 
 ## Inherited from famicom-rust-fast
 

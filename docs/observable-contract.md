@@ -1,0 +1,105 @@
+<!-- SPDX-License-Identifier: MIT -->
+# The NES's observable contract
+
+The charter's rule for a turbo tier is **every observable identical to
+`x-rust-fast`**. This page says what "observable" means for the Famicom / NES,
+where each observable is measured, what is deliberately left out (the room turbo
+uses), and how the gate checks it. Written 2026-11-27 with the gate's first run
+(below); turbo had no fast path of its own then, so the run proves the gate, not a
+speed-up.
+
+## Observable
+
+What software or the player can see. Each item is measured by fields the
+lockstep trace already writes (`scripts/famicom_trace.py` documents the line;
+`famicom-trace` writes the same), one line per slice (one `run_frames(1)`):
+
+| Observable | Measured by |
+| --- | --- |
+| Every CPU bus access: address, value, direction, and its time | `bus` CRC and count: every CPU-bus cycle packed `t << 25 \| write << 24 \| address << 8 \| value`. The DMA's cycles (OAM, the DMC) are on that bus, so they are in it |
+| Every interrupt as the CPU takes it (NMI; IRQ from the APU's frame counter, the DMC, a mapper) | The same `bus` CRC: an interrupt is its pushes and its vector fetch at the cycles they happen. A mapper IRQ a cycle early or late moves them |
+| The CPU's registers and the time at each slice's end | `cyc`, `ins`, `pc`, `a`, `x`, `y`, `s`, `p` |
+| The video output | `pic`: the 9-bit values (palette index and emphasis) of the whole picture; `rgb` too, with `--rgb` (the machine's colours) |
+| The audio output | `snd`: every sample of the slice (`take_samples`, f64) and how many |
+| What a peripheral sees or does | The suffixes the tracer writes for them (`rob ...` after the picture; `host ...` for the window's input) |
+| The PlayChoice-10's supervisor | Its Z80's line (`z80`, its registers, `t` its T-states, `zbus` its bus CRC) and its screen |
+| Save states | `famicom-state-roundtrip` (see below) |
+
+## Not observable: the room turbo uses
+
+| Left out | Why it may differ |
+| --- | --- |
+| The PPU's `v`, `t` and status registers at a slice's end (the line's `v X t Y st Z`) | Internal. Software reads status only through `$2002`, and every `$2002` read is a bus access with its value, already in `bus`. A catch-up PPU may stand anywhere between accesses |
+| The PPU's own fetches (the PPU bus) | Nobody sees them unless a mapper acts on them; when one does (MMC3's A12, MMC2/4's latches, MMC5), the effect reaches the CPU as an IRQ, a bank or a value read, all observable |
+| The APU stepping while nothing reads it | Its output is `snd`; its registers are seen only through `$4015` reads (in `bus`) and its IRQs (in `bus`) |
+
+`famicom-lockstep --observable` compares lines without the run `v X t Y st Z` and
+nothing else (a lone `t`, such as the Z80's T-states, stays). Its unit test pins
+that.
+
+## Save states
+
+A turbo state is taken with every part caught up to the CPU, so what it holds is
+famicom-rust-fast's state at that instruction boundary. The contract:
+
+1. A state turbo saves, loaded into a fresh turbo console or one that has run
+   elsewhere, continues exactly as the run that was not interrupted (every CPU-bus
+   cycle, the picture, the audio, the registers, the clock): the inherited
+   `famicom-state-roundtrip`, run on turbo.
+2. To build: the state turbo saves equals famicom-rust-fast's at the same
+   boundary, byte for byte, so a host can move a state between the tiers. Not yet
+   a tool; it is owed before turbo's first fast path changes what the board holds
+   between accesses.
+
+## The gate
+
+| Tool | What it does |
+| --- | --- |
+| `scripts/turbo-gate.sh` | Builds the oracle (famicom-rust-fast's `famicom-trace` at `scripts/oracle.env`'s `ORACLE_REV`, which must be in HEAD's history) and this tree's, runs a case table on both, compares on the observables. No Python, no cached traces: it runs anywhere the 3DS toolchain does |
+| `famicom-lockstep --observable --cache DIR` | The same comparison against the reference's cached traces (famicom-python's, via the ladder's caches): on the Linux machine, it carries the proof back to the specification |
+| `scripts/cases-turbo.tsv` | The targeted cases: where the CPU and the PPU touch mid-frame (`$2002` around vblank, NMI timing, sprite 0 and overflow, the DMC's DMA, interrupts, `nmi_sync`, scanline effects), from the existing tables, plus MMC3's IRQ tests (not in the NROM-only rung 2) |
+| `scripts/turbo_seeded_faults.py` | The gate proves it can fail: one-line faults of the kind catch-up makes, each applied in a worktree of HEAD and run through the gate; and one change nobody can see, which must pass |
+
+Why these places first: where the CPU and the PPU (or a mapper counting PPU A12,
+or the DMC's DMA) touch each other mid-frame is where a catch-up goes wrong, by
+running a part too early or too late (snes-python's `docs/port-settle.md`: a
+catch-up that let the other chip see a value too soon).
+
+## First run (2026-11-27, turbo `7f4c767` plus this gate, oracle famicom-rust-fast `63997c3`)
+
+On the gaming PC (Windows, `JOBS=8`, `NES_TEST_ROMS` the christopherpow collection):
+
+- `scripts/turbo-gate.sh`: **70 of 70** cases observably identical.
+- `scripts/turbo_seeded_faults.py`: **6 of 6** as expected.
+
+| Seeded fault | Caught by |
+| --- | ---: |
+| `vbl-race-dot`: the `$2002` race window a dot late | 49 of 70 cases |
+| `vbl-set-late`: the vblank flag set a dot late | 70 of 70 |
+| `sprite0-right-edge`: sprite 0's hit lost at x 254 | 2 of 70 |
+| `mmc3-a12-filter`: A12's filter one M2 fall short | 4 of 70 |
+| `dmc-dma-late`: the DMC's DMA a cycle late | 24 of 70 |
+| `internal-status-bit` (not a fault: a status bit no read returns) | passes, 0 of 70; the full trace differs in 70 of 70 |
+
+**Thin spots.** Sprite 0 and MMC3 are caught by few cases (2 and 4). They are
+caught, but a fast path in the sprite or the A12 logic should add cases that
+exercise what it changes (games' status-bar splits, sprite-0 polling loops,
+MMC3 games' IRQ splits), and the Linux machine's dump cases (rung 5, every board
+class) should run with `--observable` before such a path is kept.
+
+## On the Linux machine (`/data/emu`)
+
+The full ladder's lockstep tables, judged on the observables against the
+reference's cached traces (paths as `scripts/ladder.sh` has them):
+
+```text
+cargo build --release --bin famicom-trace --bin famicom-lockstep
+BIN=target/release EXT=external
+$BIN/famicom-lockstep --cases scripts/cases.tsv          --cache $EXT/refcache         --observable
+$BIN/famicom-lockstep --cases scripts/cases-machines.tsv --cache $EXT/refcache         --observable
+$BIN/famicom-lockstep --cases $EXT/cases-rung5.tsv       --cache $EXT/refcache-mappers --observable
+# ... and every other table the ladder runs, each with its own cache
+```
+
+`scripts/cases-turbo.tsv`'s twelve MMC3 cases have no cached reference trace
+yet: `scripts/lockstep.py` makes them with the reference.

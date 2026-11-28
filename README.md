@@ -22,7 +22,7 @@ the other (charter: "tiers exist only where a target needs them").
 Charter: **every observable identical to famicom-rust-fast**, plus the hardware
 suites run directly. Catch-up changes the order things happen inside the
 emulator, so a cycle-by-cycle trace cannot be the gate; the **observable
-contract** is (to be written out in `docs/observable-contract.md`, first):
+contract** is ([docs/observable-contract.md](docs/observable-contract.md)):
 
 - every CPU bus access: address, value, direction, and the CPU cycle it is on;
 - every interrupt as the CPU takes it (NMI, IRQ from the APU, the DMC and the mappers);
@@ -48,8 +48,13 @@ proven to pass before it is asked to judge.
 
 ## Plan
 
-1. The observable contract and the gate (`docs/observable-contract.md`, the
-   cut-down lockstep, the targeted suite), green on the unchanged fork.
+1. The observable contract and the gate: built 2026-11-27
+   ([docs/observable-contract.md](docs/observable-contract.md),
+   `scripts/turbo-gate.sh`, `scripts/cases-turbo.tsv`,
+   `scripts/turbo_seeded_faults.py`); 70 of 70 targeted cases observably
+   identical to the oracle on the unchanged fork, 6 of 6 seeded faults as
+   expected. Owed: the Linux machine's run of the ladder's tables with
+   `--observable`, and the save-state equality tool.
 2. The catch-up scheduler: the board stops clocking the PPU and APU every CPU
    cycle; they catch up when touched or when a predicted event is due.
 3. The PPU's whole-line fast path, the per-dot PPU as its fallback.

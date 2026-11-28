@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Turbo's gate proves it can fail (charter; methodology: seeded faults).
+
+Each fault is a one-line change of the kind a catch-up gets wrong: the PPU a dot
+early or late where the CPU and the PPU touch (the $2002 race, the vblank flag,
+sprite 0), MMC3's A12 filter, the DMC's DMA a cycle late. Each is applied in a
+worktree of HEAD under external/ (the tree you work in is never touched), that
+copy's famicom-trace is built, and scripts/turbo-gate.sh's comparison runs on the
+whole case table. A fault is CAUGHT when a case differs.
+
+One more is not a fault: a change to state nobody can see (a status bit no read
+returns). It must PASS the observable gate (and would fail a full-trace one):
+the room turbo is allowed.
+
+    python3 scripts/turbo_seeded_faults.py [--jobs N] [--only NAME]
+
+NES_TEST_ROMS as famicom-lockstep takes it. Run scripts/turbo-gate.sh first: it
+builds the oracle and this tree's famicom-lockstep.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+EXE = ".exe" if os.name == "nt" else ""
+
+# (name, file, text, replacement, expected): expected "caught" or "passes".
+FAULTS = [
+    (
+        "vbl-race-dot",
+        "src/ppu.rs",
+        "if self.line == self.timing.vblank_line && self.dot == 0 {",
+        "if self.line == self.timing.vblank_line && self.dot == 1 {",
+        "caught",
+    ),
+    (
+        "vbl-set-late",
+        "src/ppu.rs",
+        "        if dot == 1 {\n            if line == self.timing.vblank_line {",
+        "        if dot == 2 {\n            if line == self.timing.vblank_line {",
+        "caught",
+    ),
+    (
+        "sprite0-right-edge",
+        "src/ppu.rs",
+        "if bg != 0 && sprite & IS_SPRITE0 != 0 && x != 255 {",
+        "if bg != 0 && sprite & IS_SPRITE0 != 0 && x < 254 {",
+        "caught",
+    ),
+    (
+        "mmc3-a12-filter",
+        "src/cartridge/mmc3.rs",
+        "pub const A12_LOW_FALLS: i64 = 3;",
+        "pub const A12_LOW_FALLS: i64 = 2;",
+        "caught",
+    ),
+    (
+        "dmc-dma-late",
+        "src/board.rs",
+        "if get && dmc_age.is_some_and(|age| age >= 2) {",
+        "if get && dmc_age.is_some_and(|age| age >= 3) {",
+        "caught",
+    ),
+    (
+        "internal-status-bit",
+        "src/ppu.rs",
+        "                    self.status |= VBL;\n",
+        "                    self.status |= VBL | 0x01;\n",
+        "passes",
+    ),
+]
+
+
+def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
+    return subprocess.run(command, cwd=kwargs.pop("cwd", ROOT), text=True,
+                          capture_output=True, **kwargs)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--jobs", default=os.environ.get("JOBS", "4"))
+    parser.add_argument("--only")
+    parser.add_argument("--cases", default=os.environ.get("CASES", "scripts/cases-turbo.tsv"))
+    args = parser.parse_args()
+
+    oracle = ROOT / f"external/oracle-target/release/famicom-trace{EXE}"
+    lockstep = ROOT / f"target/release/famicom-lockstep{EXE}"
+    if not oracle.is_file() or not lockstep.is_file():
+        print("run scripts/turbo-gate.sh first (it builds the oracle and famicom-lockstep)")
+        return 2
+    work = ROOT / "external/faults-src"
+    head = run(["git", "rev-parse", "HEAD"]).stdout.strip()
+    if not work.is_dir():
+        run(["git", "worktree", "add", "--detach", str(work), head])
+    target = ROOT / "external/faults-target"
+
+    results = []
+    for name, file, text, replacement, expected in FAULTS:
+        if args.only and args.only not in name:
+            continue
+        run(["git", "checkout", "-q", "--detach", "--force", head], cwd=work)
+        path = work / file
+        source = path.read_text(encoding="utf-8")
+        if source.count(text) != 1:
+            print(f"{name}: the text to change occurs {source.count(text)} times in {file}")
+            return 2
+        path.write_text(source.replace(text, replacement), encoding="utf-8", newline="")
+        build = run(["cargo", "build", "-q", "--release", "--bin", "famicom-trace",
+                     "--manifest-path", str(work / "Cargo.toml"), "--target-dir", str(target)])
+        if build.returncode != 0:
+            print(f"{name}: build failed\n{build.stderr[-2000:]}")
+            return 2
+        gate = run([str(lockstep), "--cases", args.cases, "--oracle", str(oracle),
+                    "--trace", str(target / f"release/famicom-trace{EXE}"),
+                    "--observable", "--jobs", str(args.jobs)])
+        # One line per case (a difference continues on an indented line), then the total.
+        cases = [l for l in gate.stdout.strip().splitlines()[:-1] if not l.startswith(" ")]
+        differing = [l for l in cases if "observably identical" not in l]
+        outcome = "caught" if gate.returncode != 0 else "passes"
+        verdict = "ok" if outcome == expected else "WRONG"
+        first = differing[0].split(": ")[0] if differing else "-"
+        results.append((name, expected, outcome, len(differing), first, verdict))
+        note = ""
+        if expected == "passes":
+            # The same change against the full trace: it must differ there, or the
+            # case proves nothing about the observable filter.
+            full = run([str(lockstep), "--cases", args.cases, "--oracle", str(oracle),
+                        "--trace", str(target / f"release/famicom-trace{EXE}"),
+                        "--jobs", str(args.jobs)])
+            full_cases = [l for l in full.stdout.strip().splitlines()[:-1] if not l.startswith(" ")]
+            full_diff = sum(1 for l in full_cases if "identical" not in l)
+            note = f"; the full trace differs in {full_diff} of {len(full_cases)}"
+            if full_diff == 0:
+                verdict = "WRONG (the full trace does not see it either)"
+        print(f"{name}: {outcome} ({len(differing)} of {len(cases)} cases differ; first {first}{note}) "
+              f"expected {expected}: {verdict}", flush=True)
+        run(["git", "checkout", "-q", "--force", "--", file], cwd=work)
+
+    wrong = [r for r in results if r[5] != "ok"]
+    print(f"{len(results) - len(wrong)} of {len(results)} as expected")
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

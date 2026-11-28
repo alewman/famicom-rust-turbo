@@ -1,0 +1,75 @@
+# Turbo's targeted cases: where the CPU and the PPU (or a mapper counting PPU A12, or the DMC's DMA)
+# touch mid-frame, the places a catch-up goes wrong first (docs/observable-contract.md).
+# The existing tables' cases for those test ROMs, then MMC3's IRQ tests (not in the
+# NROM-only rung 2). Judged with famicom-lockstep --observable (scripts/turbo-gate.sh).
+# name	slices	rom	arguments (shell words); $NES_TEST_ROMS $INPUTS
+nes-test-roms/cpu_interrupts_v2/rom_singles/1-cli_latency	600	$NES_TEST_ROMS/nes-test-roms/cpu_interrupts_v2/rom_singles/1-cli_latency.nes
+nes-test-roms/cpu_interrupts_v2/rom_singles/2-nmi_and_brk	600	$NES_TEST_ROMS/nes-test-roms/cpu_interrupts_v2/rom_singles/2-nmi_and_brk.nes
+nes-test-roms/cpu_interrupts_v2/rom_singles/3-nmi_and_irq	600	$NES_TEST_ROMS/nes-test-roms/cpu_interrupts_v2/rom_singles/3-nmi_and_irq.nes
+nes-test-roms/cpu_interrupts_v2/rom_singles/4-irq_and_dma	600	$NES_TEST_ROMS/nes-test-roms/cpu_interrupts_v2/rom_singles/4-irq_and_dma.nes
+nes-test-roms/cpu_interrupts_v2/rom_singles/5-branch_delays_irq	600	$NES_TEST_ROMS/nes-test-roms/cpu_interrupts_v2/rom_singles/5-branch_delays_irq.nes
+nes-test-roms/dmc_dma_during_read4/dma_2007_read	600	$NES_TEST_ROMS/nes-test-roms/dmc_dma_during_read4/dma_2007_read.nes
+nes-test-roms/dmc_dma_during_read4/dma_2007_write	600	$NES_TEST_ROMS/nes-test-roms/dmc_dma_during_read4/dma_2007_write.nes
+nes-test-roms/dmc_dma_during_read4/dma_4016_read	600	$NES_TEST_ROMS/nes-test-roms/dmc_dma_during_read4/dma_4016_read.nes
+nes-test-roms/dmc_dma_during_read4/double_2007_read	600	$NES_TEST_ROMS/nes-test-roms/dmc_dma_during_read4/double_2007_read.nes
+nes-test-roms/dmc_dma_during_read4/read_write_2007	600	$NES_TEST_ROMS/nes-test-roms/dmc_dma_during_read4/read_write_2007.nes
+nes-test-roms/nmi_sync/demo_ntsc	600	$NES_TEST_ROMS/nes-test-roms/nmi_sync/demo_ntsc.nes
+nes-test-roms/nmi_sync/demo_pal	600	$NES_TEST_ROMS/nes-test-roms/nmi_sync/demo_pal.nes
+nes-test-roms/ppu_vbl_nmi/rom_singles/01-vbl_basics	600	$NES_TEST_ROMS/nes-test-roms/ppu_vbl_nmi/rom_singles/01-vbl_basics.nes
+nes-test-roms/ppu_vbl_nmi/rom_singles/02-vbl_set_time	600	$NES_TEST_ROMS/nes-test-roms/ppu_vbl_nmi/rom_singles/02-vbl_set_time.nes
+nes-test-roms/ppu_vbl_nmi/rom_singles/03-vbl_clear_time	600	$NES_TEST_ROMS/nes-test-roms/ppu_vbl_nmi/rom_singles/03-vbl_clear_time.nes
+nes-test-roms/ppu_vbl_nmi/rom_singles/04-nmi_control	600	$NES_TEST_ROMS/nes-test-roms/ppu_vbl_nmi/rom_singles/04-nmi_control.nes
+nes-test-roms/ppu_vbl_nmi/rom_singles/05-nmi_timing	600	$NES_TEST_ROMS/nes-test-roms/ppu_vbl_nmi/rom_singles/05-nmi_timing.nes
+nes-test-roms/ppu_vbl_nmi/rom_singles/06-suppression	600	$NES_TEST_ROMS/nes-test-roms/ppu_vbl_nmi/rom_singles/06-suppression.nes
+nes-test-roms/ppu_vbl_nmi/rom_singles/07-nmi_on_timing	600	$NES_TEST_ROMS/nes-test-roms/ppu_vbl_nmi/rom_singles/07-nmi_on_timing.nes
+nes-test-roms/ppu_vbl_nmi/rom_singles/08-nmi_off_timing	600	$NES_TEST_ROMS/nes-test-roms/ppu_vbl_nmi/rom_singles/08-nmi_off_timing.nes
+nes-test-roms/ppu_vbl_nmi/rom_singles/09-even_odd_frames	600	$NES_TEST_ROMS/nes-test-roms/ppu_vbl_nmi/rom_singles/09-even_odd_frames.nes
+nes-test-roms/ppu_vbl_nmi/rom_singles/10-even_odd_timing	600	$NES_TEST_ROMS/nes-test-roms/ppu_vbl_nmi/rom_singles/10-even_odd_timing.nes
+nes-test-roms/scanline/scanline	600	$NES_TEST_ROMS/nes-test-roms/scanline/scanline.nes
+nes-test-roms/scanline-a1/scanline	600	$NES_TEST_ROMS/nes-test-roms/scanline-a1/scanline.nes
+nes-test-roms/sprdma_and_dmc_dma/sprdma_and_dmc_dma	600	$NES_TEST_ROMS/nes-test-roms/sprdma_and_dmc_dma/sprdma_and_dmc_dma.nes
+nes-test-roms/sprdma_and_dmc_dma/sprdma_and_dmc_dma_512	600	$NES_TEST_ROMS/nes-test-roms/sprdma_and_dmc_dma/sprdma_and_dmc_dma_512.nes
+nes-test-roms/sprite_hit_tests_2005.10.05/01.basics	600	$NES_TEST_ROMS/nes-test-roms/sprite_hit_tests_2005.10.05/01.basics.nes
+nes-test-roms/sprite_hit_tests_2005.10.05/02.alignment	600	$NES_TEST_ROMS/nes-test-roms/sprite_hit_tests_2005.10.05/02.alignment.nes
+nes-test-roms/sprite_hit_tests_2005.10.05/03.corners	600	$NES_TEST_ROMS/nes-test-roms/sprite_hit_tests_2005.10.05/03.corners.nes
+nes-test-roms/sprite_hit_tests_2005.10.05/04.flip	600	$NES_TEST_ROMS/nes-test-roms/sprite_hit_tests_2005.10.05/04.flip.nes
+nes-test-roms/sprite_hit_tests_2005.10.05/05.left_clip	600	$NES_TEST_ROMS/nes-test-roms/sprite_hit_tests_2005.10.05/05.left_clip.nes
+nes-test-roms/sprite_hit_tests_2005.10.05/06.right_edge	600	$NES_TEST_ROMS/nes-test-roms/sprite_hit_tests_2005.10.05/06.right_edge.nes
+nes-test-roms/sprite_hit_tests_2005.10.05/07.screen_bottom	600	$NES_TEST_ROMS/nes-test-roms/sprite_hit_tests_2005.10.05/07.screen_bottom.nes
+nes-test-roms/sprite_hit_tests_2005.10.05/08.double_height	600	$NES_TEST_ROMS/nes-test-roms/sprite_hit_tests_2005.10.05/08.double_height.nes
+nes-test-roms/sprite_hit_tests_2005.10.05/09.timing_basics	600	$NES_TEST_ROMS/nes-test-roms/sprite_hit_tests_2005.10.05/09.timing_basics.nes
+nes-test-roms/sprite_hit_tests_2005.10.05/10.timing_order	600	$NES_TEST_ROMS/nes-test-roms/sprite_hit_tests_2005.10.05/10.timing_order.nes
+nes-test-roms/sprite_hit_tests_2005.10.05/11.edge_timing	600	$NES_TEST_ROMS/nes-test-roms/sprite_hit_tests_2005.10.05/11.edge_timing.nes
+nes-test-roms/sprite_overflow_tests/1.Basics	600	$NES_TEST_ROMS/nes-test-roms/sprite_overflow_tests/1.Basics.nes
+nes-test-roms/sprite_overflow_tests/2.Details	600	$NES_TEST_ROMS/nes-test-roms/sprite_overflow_tests/2.Details.nes
+nes-test-roms/sprite_overflow_tests/3.Timing	600	$NES_TEST_ROMS/nes-test-roms/sprite_overflow_tests/3.Timing.nes
+nes-test-roms/sprite_overflow_tests/4.Obscure	600	$NES_TEST_ROMS/nes-test-roms/sprite_overflow_tests/4.Obscure.nes
+nes-test-roms/sprite_overflow_tests/5.Emulator	600	$NES_TEST_ROMS/nes-test-roms/sprite_overflow_tests/5.Emulator.nes
+nes-test-roms/vbl_nmi_timing/1.frame_basics	600	$NES_TEST_ROMS/nes-test-roms/vbl_nmi_timing/1.frame_basics.nes
+nes-test-roms/vbl_nmi_timing/2.vbl_timing	600	$NES_TEST_ROMS/nes-test-roms/vbl_nmi_timing/2.vbl_timing.nes
+nes-test-roms/vbl_nmi_timing/3.even_odd_frames	600	$NES_TEST_ROMS/nes-test-roms/vbl_nmi_timing/3.even_odd_frames.nes
+nes-test-roms/vbl_nmi_timing/4.vbl_clear_timing	600	$NES_TEST_ROMS/nes-test-roms/vbl_nmi_timing/4.vbl_clear_timing.nes
+nes-test-roms/vbl_nmi_timing/5.nmi_suppression	600	$NES_TEST_ROMS/nes-test-roms/vbl_nmi_timing/5.nmi_suppression.nes
+nes-test-roms/vbl_nmi_timing/6.nmi_disable	600	$NES_TEST_ROMS/nes-test-roms/vbl_nmi_timing/6.nmi_disable.nes
+nes-test-roms/vbl_nmi_timing/7.nmi_timing	600	$NES_TEST_ROMS/nes-test-roms/vbl_nmi_timing/7.nmi_timing.nes
+nmi_sync/demo_pal-pal	600	$NES_TEST_ROMS/nes-test-roms/nmi_sync/demo_pal.nes	--machine pal
+nmi_sync/demo_pal-dendy	600	$NES_TEST_ROMS/nes-test-roms/nmi_sync/demo_pal.nes	--machine dendy
+ppu_vbl_nmi/rom_singles/05-nmi_timing-pal	600	$NES_TEST_ROMS/nes-test-roms/ppu_vbl_nmi/rom_singles/05-nmi_timing.nes	--machine pal
+ppu_vbl_nmi/rom_singles/05-nmi_timing-dendy	600	$NES_TEST_ROMS/nes-test-roms/ppu_vbl_nmi/rom_singles/05-nmi_timing.nes	--machine dendy
+sprite_hit_tests_2005.10.05/09.timing_basics-pal	600	$NES_TEST_ROMS/nes-test-roms/sprite_hit_tests_2005.10.05/09.timing_basics.nes	--machine pal
+sprite_hit_tests_2005.10.05/09.timing_basics-dendy	600	$NES_TEST_ROMS/nes-test-roms/sprite_hit_tests_2005.10.05/09.timing_basics.nes	--machine dendy
+ppu_vbl_nmi/rom_singles/10-even_odd_timing-vs	600	$NES_TEST_ROMS/nes-test-roms/ppu_vbl_nmi/rom_singles/10-even_odd_timing.nes	--machine vs --rgb
+ppu_vbl_nmi/rom_singles/05-nmi_timing-vs	600	$NES_TEST_ROMS/nes-test-roms/ppu_vbl_nmi/rom_singles/05-nmi_timing.nes	--machine vs --rgb
+sprite_hit_tests_2005.10.05/09.timing_basics-vs-rc2c05-02	600	$NES_TEST_ROMS/nes-test-roms/sprite_hit_tests_2005.10.05/09.timing_basics.nes	--machine vs-rc2c05-02 --rgb
+nes-test-roms/mmc3_test_2/rom_singles/1-clocking	600	$NES_TEST_ROMS/nes-test-roms/mmc3_test_2/rom_singles/1-clocking.nes
+nes-test-roms/mmc3_test_2/rom_singles/2-details	600	$NES_TEST_ROMS/nes-test-roms/mmc3_test_2/rom_singles/2-details.nes
+nes-test-roms/mmc3_test_2/rom_singles/3-A12_clocking	600	$NES_TEST_ROMS/nes-test-roms/mmc3_test_2/rom_singles/3-A12_clocking.nes
+nes-test-roms/mmc3_test_2/rom_singles/4-scanline_timing	600	$NES_TEST_ROMS/nes-test-roms/mmc3_test_2/rom_singles/4-scanline_timing.nes
+nes-test-roms/mmc3_test_2/rom_singles/5-MMC3	600	$NES_TEST_ROMS/nes-test-roms/mmc3_test_2/rom_singles/5-MMC3.nes
+nes-test-roms/mmc3_test_2/rom_singles/6-MMC3_alt	600	$NES_TEST_ROMS/nes-test-roms/mmc3_test_2/rom_singles/6-MMC3_alt.nes
+nes-test-roms/mmc3_irq_tests/1.Clocking	600	$NES_TEST_ROMS/nes-test-roms/mmc3_irq_tests/1.Clocking.nes
+nes-test-roms/mmc3_irq_tests/2.Details	600	$NES_TEST_ROMS/nes-test-roms/mmc3_irq_tests/2.Details.nes
+nes-test-roms/mmc3_irq_tests/3.A12_clocking	600	$NES_TEST_ROMS/nes-test-roms/mmc3_irq_tests/3.A12_clocking.nes
+nes-test-roms/mmc3_irq_tests/4.Scanline_timing	600	$NES_TEST_ROMS/nes-test-roms/mmc3_irq_tests/4.Scanline_timing.nes
+nes-test-roms/mmc3_irq_tests/5.MMC3_rev_A	600	$NES_TEST_ROMS/nes-test-roms/mmc3_irq_tests/5.MMC3_rev_A.nes
+nes-test-roms/mmc3_irq_tests/6.MMC3_rev_B	600	$NES_TEST_ROMS/nes-test-roms/mmc3_irq_tests/6.MMC3_rev_B.nes
