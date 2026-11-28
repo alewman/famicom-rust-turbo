@@ -85,6 +85,25 @@ Wall clock on the desktop, 3000 frames, alternating: the worker on is x1.46 (Sup
 Tilt Bro, 1,597 against 1,095 frames/s) and x1.48 (quantum_disco_brothers, 1,823
 against 1,230), the same checks. Not yet timed on the 3DS.
 
+**On the Linux machine (2026-11-28, turbo `28ec34b`, `--jobs 4`, load 27-78).** The
+references, caches and commands as step 2's Linux run (`external/observable/apu-*`;
+`turbo-multicore` `c0667c8` was gated the same way first, 1,134 of 1,134 both ways).
+
+| Gate | Count |
+| --- | --- |
+| Default build, the 13 tables and `cases-turbo.tsv`, `--observable` | 1,134 of 1,134 (rung 5 581, its passive boards' dumps 29) |
+| Worker on (`--features threads`, `FAMICOM_TURBO_THREADS=1`), the same tables | 1,134 of 1,134 |
+| The APU-heavy test ROMs among them (`dmc_dma_during_read4` 5, `sprdma_and_dmc_dma` 2, `cpu_interrupts_v2` 5, `apu_test` 8, `apu_reset` 6, `blargg_apu_2005.07.30` 11, `apu_mixer` 5, `dmc_tests` 4, `pal_apu_tests` 16) | 62 of 62, both builds |
+| Rung 5's dumps seen writing $4010-$4013, or $4015 with the DMC bit, in frame 200, 450 or 599 (a scan of `famicom-trace --detail`; `apu-default/dmc-carts.txt`) | 53 of 53, both builds |
+| `scripts/turbo-gate.sh`; `scripts/turbo-states.sh` | 80 of 80; 71 of 71 and Super Tilt Bro 1 of 1 |
+| `scripts/turbo_seeded_faults.py` | 17 of 17 as expected: `apu-quiet-dmc` 5 of 80, `apu-quiet-long` 14, `apu-no-flush-write` 54; `catchup-no-bank-sync` 1 (`--only`, below) |
+
+On this branch the script's `catchup-no-bank-sync` entry includes the `self.ppu.run_to(t);`
+line after the condition (8e85dcb), so its text occurs once in `src/board.rs`. The faults
+were run one at a time with `--only`; `catchup-no-bank-sync` through the script itself:
+caught by 1 of 80 (`turbo-probes/turbo-cnrom-split`, `pic` on slice 3). `thread-dma-unjoined` was caught by
+14 cases on `c0667c8` and 13 here: a threaded fault's count can move with timing.
+
 ### The board's per-cycle overhead and the 3DS's own shares (local)
 
 `50b99d0`: a board with no IRQ source (`irq_never`) is not asked for its IRQ line
