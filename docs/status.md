@@ -48,7 +48,7 @@ dot of a machine with an OAM refresh, so every PAL dot took the general path).
 | `scripts/turbo-gate.sh` | 80 of 80 observably identical |
 | `scripts/turbo-states.sh` | 72 of 72 equal and interchangeable |
 | Speed, WSL, 3000 frames, 5 alternating rounds, median | Super Tilt Bro (PAL): 1,024 frames/s against famicom-rust-fast's 626, x1.63 (step 2 alone x1.27); quantum_disco_brothers (NTSC, CNROM): 1,174 against 762, x1.54; the same check every round |
-| Speed, New 3DS | to measure |
+| Speed, New 3DS (804 MHz + L2) | Super Tilt Bro, 600 frames: 18.36 frames/s, 0.306x real time, against famicom-rust-fast's 11.66: x1.57 (step 2 x1.21); check 25C63A23 and the per-frame trace identical to the desktop's |
 
 ### Step 1: the gate
 
