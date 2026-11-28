@@ -220,9 +220,10 @@ impl System {
     pub fn run_frames(&mut self, frames: u64) {
         let target = self.cpu.bus.ppu.frame + frames;
         // Turbo: the frame count is one of the times the PPU is caught up to
-        // (Ppu::next_due), so this loop stops on the instruction it always did.
+        // (Ppu::next_due), so this loop stops on the instruction it always did;
+        // it reads the board's copy (docs/multicore-design.md).
         self.cpu.bus.begin_catch_up();
-        while self.cpu.bus.ppu.frame < target {
+        while self.cpu.bus.frame() < target {
             self.cpu_step();
             self.instructions += 1;
         }

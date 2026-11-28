@@ -95,6 +95,11 @@ pub struct Board {
     prg_rom: Vec<u8>,
     prg_pages: [usize; 4],
     prg_direct: bool,
+    /// (Turbo.) The PPU's NMI output and frame count as of the last time this
+    /// side ran or touched the PPU (`ppu_seen`); they change only then, and the
+    /// CPU side reads these, never the PPU's own (docs/multicore-design.md).
+    ppu_nmi: bool,
+    ppu_frame: u64,
 }
 
 impl Board {
@@ -194,6 +199,8 @@ impl Board {
             prg_rom,
             prg_pages,
             prg_direct: false,
+            ppu_nmi: false,
+            ppu_frame: 0,
             machine,
         }
     }
@@ -222,6 +229,21 @@ impl Board {
         };
         self.prg_direct = self.catch_up && !self.prg_rom.is_empty();
         self.refresh_prg_pages();
+        self.ppu_seen();
+    }
+
+    /// Copy what the CPU side reads of the PPU (its NMI output, its frame count)
+    /// after this side has run or touched it.
+    #[inline(always)]
+    fn ppu_seen(&mut self) {
+        self.ppu_nmi = self.ppu.nmi;
+        self.ppu_frame = self.ppu.frame;
+    }
+
+    /// The PPU's frame count as this side last saw it ([`crate::System::run_frames`]).
+    #[inline(always)]
+    pub fn frame(&self) -> u64 {
+        self.ppu_frame
     }
 
     /// The PRG pages as the cartridge has them now (after a write to it).
@@ -239,6 +261,7 @@ impl Board {
     pub fn end_catch_up(&mut self) {
         let t = self.t;
         self.ppu.run_to(t);
+        self.ppu_seen();
         self.catch_up = false;
         self.ppu_due = i64::MIN;
         self.prg_direct = false;
@@ -250,6 +273,7 @@ impl Board {
     fn ppu_follow(&mut self, t: i64) {
         if t >= self.ppu_due {
             self.ppu.run_to(t);
+            self.ppu_seen();
             if self.catch_up {
                 self.ppu_due = self.ppu.next_due();
             }
@@ -260,6 +284,7 @@ impl Board {
     /// write): when it next needs to be seen may have moved.
     #[inline(always)]
     fn ppu_rescheduled(&mut self) {
+        self.ppu_seen();
         if self.catch_up {
             self.ppu_due = self.ppu.next_due();
         }
@@ -277,6 +302,7 @@ impl Board {
     pub fn power(&mut self) {
         self.apu.power();
         self.ppu.resetting = self.machine.ppu_reset_at_power;
+        self.ppu_seen();
     }
 
     /// The reset button: the APU always, the PPU only where the console wires
@@ -291,6 +317,7 @@ impl Board {
         }
         let t = self.t;
         self.ppu.cart.m2_gap(t);
+        self.ppu_seen();
     }
 
     /// The mainboard pulls /IRQ low, or lets go (the CPU sees it at the
@@ -370,6 +397,7 @@ impl Board {
         self.t = t;
         self.apu.clock();
         self.ppu.run_to(t);
+        self.ppu_seen();
     }
 
     /// M2 falls: the cartridge's cycle count, then /IRQ and /NMI as the CPU samples them.
@@ -390,7 +418,7 @@ impl Board {
                 frame.clear_maskable_interrupt();
             }
         }
-        let nmi = self.ppu.nmi;
+        let nmi = self.ppu_nmi;
         if nmi != self.nmi {
             self.nmi = nmi;
             if nmi {
@@ -664,6 +692,7 @@ impl Board {
                 self.ppu.run_to(t + self.ppu_access);
                 self.ppu.oam_dma_write(value);
                 self.ppu.run_to(t);
+                self.ppu_seen();
                 self.ppu.cart.cpu_write(0x2004, value, t);
                 self.end_cycle(frame);
                 frame.note_stall();
@@ -684,6 +713,7 @@ impl Board {
         if halted & 0xFFE0 != 0x4000 {
             if (0x4000..0x4020).contains(&address) {
                 self.ppu.run_to(t);
+                self.ppu_seen();
             }
             return external;
         }
@@ -850,6 +880,7 @@ impl Board {
         self.strobe = fields.strobe;
         self.irq = fields.irq;
         self.nmi = fields.nmi;
+        self.ppu_seen();
         Ok(())
     }
 }
