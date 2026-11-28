@@ -521,7 +521,14 @@ impl Ppu {
             && self.fading == 0
             && !self.dark
             && self.oam_corrupt.is_none()
-            && self.timing.oam_refresh.is_none()
+            // Turbo: a refresh (PAL's, lines 265-310) only stops the pixel dot
+            // on its own lines; on a visible line dot_work's refresh test is
+            // false, and the fork's test (`is_none()`) left every PAL dot to
+            // the general path.
+            && self
+                .timing
+                .oam_refresh
+                .is_none_or(|(first, last)| line < first || line > last)
     }
 
     /// Fork: dot_work's work on a dot `pixel_dot_ready` passed.
