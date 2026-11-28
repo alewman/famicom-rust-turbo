@@ -154,11 +154,15 @@ FAULTS = [
         "        end - next + 8\n    }",
         "caught",
     ),
+    # (A $4015 read without the owed clocks is an equivalent mutant: inside a
+    # quiet window nothing it reports can change, and its frame-IRQ clear
+    # commutes with the owed clocks. Noted, not counted.) A register write without
+    # them is not: the owed clocks would run with the new values.
     (
-        "apu-no-flush-4015",
+        "apu-no-flush-write",
         "src/board.rs",
-        "            self.apu_flush();\n            let status = self.apu.read_status();\n            let t = self.t;\n            self.apu_reschedule(t);\n            return status | (self.internal_bus & 0x20);",
-        "            let status = self.apu.read_status();\n            let t = self.t;\n            self.apu_reschedule(t);\n            return status | (self.internal_bus & 0x20);",
+        "            self.apu_flush();\n            self.apu.write(address, value);",
+        "            self.apu.write(address, value);",
         "caught",
     ),
     (

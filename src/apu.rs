@@ -1048,6 +1048,52 @@ impl Apu {
         end - next
     }
 
+    /// (Turbo.) `n` clocks, each as `clock` does it, where `quiet_clocks` said at
+    /// least `n` are quiet: every test `clock` makes that a quiet clock fails is
+    /// left out (the $4017 write, the frame IRQ's clear, the DMC's hold, reload,
+    /// ending and stop, length settling, the frame counter's step: it is inside
+    /// its quiet window, so only its count moves; the DMC's timer still runs, and
+    /// with no bytes left and its stop long past it can neither request nor
+    /// abort). The timers, the mix and the running sum are `clock`'s, in order.
+    pub fn run_quiet(&mut self, n: u32) {
+        debug_assert!(n <= self.quiet_clocks());
+        for _ in 0..n {
+            self.put = !self.put;
+            let put = self.put;
+            self.dmc.reloaded = false;
+            self.frame_cycle += 1;
+            if self.triangle.clock_timer() {
+                self.level_dirty = true;
+            }
+            if !put {
+                let p1 = self.pulse1.clock_timer();
+                let p2 = self.pulse2.clock_timer();
+                let n = self.noise.clock_timer();
+                if p1 | p2 | n {
+                    self.level_dirty = true;
+                }
+                self.apu_cycle += 1;
+                if self.dmc.timer == 0 && !self.dmc.silence {
+                    self.level_dirty = true;
+                }
+                self.dmc.clock_timer();
+            }
+            if self.level_dirty {
+                self.level = self.mix();
+            }
+            self.accumulated += self.level + self.expansion;
+            self.accumulated_cycles += 1;
+            self.phase += self.box_rate;
+            if self.phase >= self.cpu_hz {
+                self.phase -= self.cpu_hz;
+                self.samples
+                    .push(self.accumulated / self.accumulated_cycles as f64);
+                self.accumulated = 0.0;
+                self.accumulated_cycles = 0;
+            }
+        }
+    }
+
     fn clock_frame_counter(&mut self) {
         if let Some(value) = self.pending_frame_write {
             self.pending_delay -= 1;

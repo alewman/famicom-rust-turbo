@@ -324,9 +324,8 @@ impl Board {
         let pending = self.apu_pending;
         if pending != 0 {
             self.apu_pending = 0;
-            for _ in 0..pending {
-                self.apu.clock();
-            }
+            // All counted inside the quiet window quiet_clocks gave.
+            self.apu.run_quiet(pending);
         }
     }
 
