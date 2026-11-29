@@ -182,6 +182,36 @@ by the PPU's work on the rendered lines plus the CPU's work outside them. What p
 2. **Then the CPU thread's own work** (the CPU, the bus, the APU): once the PPU is lighter,
    that is the bound.
 
+## The critical path after the PPU's batching and the plain bus path (2026-11-28)
+
+New 3DS, Super Tilt Bro, threaded, 600 frames: 38.20 frames/s without timers (0.764x).
+The publish interval (64, 256, 1,024 CPU cycles) changes it by under 2%. With
+`wait-stats`, the CPU thread waits 3.8 s of a 16.2 s run, 3.6 s of it at the vblank event,
+about once a frame. The desktop shows the same shape, so it was measured there by line:
+the waits are at lines 240 and 241, one a frame, with the worker about 47,000 dots (138
+lines) behind. From a run's start to that wait the CPU thread takes about 340 us, and
+the worker is busy only about 197 us of it.
+
+What explains it: the CPU thread's cost per line is not even. Early in the frame the game
+runs its logic (heavy instructions, register writes) and the worker keeps pace, often
+idle for want of a target. Late in the frame the game spins in an idle loop of plain
+RAM reads, cheap since the plain path, and the CPU thread races ahead. So the PPU's work
+on the rendered lines is the critical path (about 16.3 ms a frame on the 3DS against a
+budget of 20 ms at 50 Hz). Most of the rest (about 10 ms a frame on the 3DS) is serial
+on the CPU thread after vblank: the NMI handler and the game logic before line 0 (the
+PPU may never run ahead of the CPU), and the host's own work between frames (the bench
+hashes the picture).
+
+What pays next, in order:
+
+1. **The PPU on the rendered lines**, still: the sprite fetches (dots 257-320), the other
+   dots that still go one at a time, and the composition.
+2. **The serial part after vblank**: the CPU's work there, and the host's per-frame work
+   (a frontend can hand the picture over without hashing it).
+3. **The PPU split across two workers** (the state machine on one, the composition on
+   another, core 1 on the New 3DS with the application's time limit): the composition
+   off the critical path. A larger change; measured before it is built.
+
 ## Soundness: what is left, and the options
 
 At the machine level there is no data race: between a publish and a join the CPU thread
