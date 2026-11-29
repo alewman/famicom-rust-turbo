@@ -275,7 +275,16 @@ impl PpuWorker {
     /// Wait until the worker has run the PPU to the last published target; the
     /// caller may then touch the PPU until it publishes again.
     #[inline(always)]
-    pub fn join(&self, site: usize, mut apu: Option<&mut Apu>) {
+    ///
+    /// While it waits: the APU's quiet clocks no side has claimed, then the output
+    /// filter's work ahead (`apu`), then the host's own (`idle`, called again
+    /// while it returns true and the worker is still behind).
+    pub fn join(
+        &self,
+        site: usize,
+        mut apu: Option<&mut Apu>,
+        mut idle: Option<&mut (dyn FnMut() -> bool + 'static)>,
+    ) {
         let _ = site;
         let target = self.published;
         #[cfg(feature = "wait-stats")]
@@ -289,6 +298,11 @@ impl PpuWorker {
                 while self.shared.done.load(Ordering::Acquire) < target {
                     if let Some(apu) = apu.as_deref_mut() {
                         if self.help_apu(apu) || self.help_filter(apu) {
+                            continue;
+                        }
+                    }
+                    if let Some(idle) = idle.as_deref_mut() {
+                        if idle() {
                             continue;
                         }
                     }
@@ -307,6 +321,11 @@ impl PpuWorker {
         while self.shared.done.load(Ordering::Acquire) < target {
             if let Some(apu) = apu.as_deref_mut() {
                 if self.help_apu(apu) || self.help_filter(apu) {
+                    continue;
+                }
+            }
+            if let Some(idle) = idle.as_deref_mut() {
+                if idle() {
                     continue;
                 }
             }
@@ -411,7 +430,7 @@ impl PpuWorker {
 
     /// End a run: joined, and the worker idle (parked).
     pub fn stop(&mut self) {
-        self.join(9, None);
+        self.join(9, None, None);
         self.join_apu();
         self.shared.state.store(IDLE, Ordering::Release);
         self.shared

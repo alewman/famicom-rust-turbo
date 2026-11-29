@@ -141,6 +141,9 @@ pub struct Board {
     /// (Turbo, threads, the 3DS.) The core the worker is made on.
     #[cfg(feature = "threads")]
     worker_core: i32,
+    /// (Turbo, threads.) The host's work for the CPU thread's waits (`set_idle_work`).
+    #[cfg(feature = "threads")]
+    idle_work: Option<Box<dyn FnMut() -> bool>>,
     /// (Turbo.) The APU's get/put phase as of this cycle (it alternates every
     /// cycle); the board reads this, never the APU's own, which may be behind.
     put: bool,
@@ -285,6 +288,8 @@ impl Board {
             to_vblank: (0, 0, 0),
             #[cfg(feature = "threads")]
             worker_core: 2,
+            #[cfg(feature = "threads")]
+            idle_work: None,
             put: false,
             apu_pending: 0,
             apu_quiet_until: i64::MIN,
@@ -386,6 +391,16 @@ impl Board {
         self.worker_core = core;
     }
 
+    /// (Turbo, feature `threads`.) Work of the host's own for the CPU thread's
+    /// waits for the worker (drawing the last picture, say): called while a join
+    /// waits, after the board's own work there, again while it returns true and
+    /// the worker is still behind. It must not touch the console: it runs inside
+    /// a CPU cycle. None by default.
+    #[cfg(feature = "threads")]
+    pub fn set_idle_work(&mut self, work: Option<Box<dyn FnMut() -> bool>>) {
+        self.idle_work = work;
+    }
+
     #[cfg(feature = "wait-stats")]
     fn timing_vblank_line(&self) -> i32 {
         self.ppu.timing.vblank_line
@@ -467,8 +482,9 @@ impl Board {
         if self.threads_on {
             if let Some(worker) = &self.worker {
                 // While it waits, this side runs the APU's quiet clocks the
-                // worker has not taken.
-                worker.join(site, Some(&mut self.apu));
+                // worker has not taken, the output filter's work ahead, and the
+                // host's idle work.
+                worker.join(site, Some(&mut self.apu), self.idle_work.as_deref_mut());
             }
         }
         let _ = site;
