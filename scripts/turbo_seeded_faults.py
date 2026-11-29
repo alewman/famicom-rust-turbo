@@ -272,6 +272,15 @@ FAULTS = [
         "caught",
         "threads",
     ),
+    # Step 10: the tile path on a board that watches the PPU's address, missing the
+    # latch of a tile's low pattern byte (MMC3: an A12 rise not seen).
+    (
+        "tile-watch-no-ale",
+        "src/ppu.rs",
+        "                            self.time = at(dot + 4);\n                            self.ale(pattern);",
+        "                            self.time = at(dot + 4);",
+        "caught",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",

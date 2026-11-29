@@ -671,7 +671,7 @@ impl Ppu {
         let mut dot = first;
         while dot <= last {
             // A whole tile: its first dot is a reload (phase 0, dot 9 on).
-            if (dot - 1) & 7 == 0 && dot >= 9 && dot + 7 <= last && !self.watch && !skip {
+            if (dot - 1) & 7 == 0 && dot >= 9 && dot + 7 <= last && !skip {
                 let x0 = (dot - 2) as usize;
                 #[cfg(feature = "ablation")]
                 let plain_off =
@@ -701,6 +701,7 @@ impl Ppu {
                     // the two pattern bytes from one window.
                     Some(view)
                         if view.ciram_nametables()
+                            && !self.watch
                             && self.octal.is_none()
                             && !self.refill_from_fetch =>
                     {
@@ -713,14 +714,37 @@ impl Ppu {
                         (self.lo_latch, self.hi_latch) = view.pattern_pair(self.bg_pattern(v));
                         self.bus_data = self.hi_latch;
                     }
+                    // Through the cartridge, each fetch at its dot's time and, for a
+                    // board that watches the PPU's address (`watch`: MMC3's A12),
+                    // each address latch on the dot before (background_fetch's
+                    // phases 0, 2, 4, 6), in background_fetch's order: the
+                    // cartridge sees what the dots would show it. The tile's pixels
+                    // and shifts, done first, never touch the cartridge.
                     _ => {
+                        let watch = self.watch;
+                        if watch {
+                            self.time = at(dot);
+                            self.ale(0x2000 | (v & 0x0FFF));
+                        }
                         self.time = at(dot + 1);
                         self.nt_latch = self.fetch(0x2000 | (v & 0x0FFF));
+                        if watch {
+                            self.time = at(dot + 2);
+                            self.ale(Self::attribute_address(v));
+                        }
                         self.time = at(dot + 3);
                         self.at_byte = self.fetch(Self::attribute_address(v));
                         let pattern = self.bg_pattern(v);
+                        if watch {
+                            self.time = at(dot + 4);
+                            self.ale(pattern);
+                        }
                         self.time = at(dot + 5);
                         self.lo_latch = self.fetch(pattern);
+                        if watch {
+                            self.time = at(dot + 6);
+                            self.ale(pattern | 8);
+                        }
                         self.time = at(dot + 7);
                         self.hi_latch = self.fetch(pattern | 8);
                     }
