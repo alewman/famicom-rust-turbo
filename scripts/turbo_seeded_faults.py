@@ -117,15 +117,15 @@ FAULTS = [
     (
         "thread-join-no-wait",
         "src/worker.rs",
-        "while self.shared.done.load(Ordering::Acquire) < target {",
-        "while false && self.shared.done.load(Ordering::Acquire) < target {",
+        "#[cfg(not(feature = \"wait-stats\"))]\n        while self.shared.done.load(Ordering::Acquire) < target {",
+        "#[cfg(not(feature = \"wait-stats\"))]\n        while false && self.shared.done.load(Ordering::Acquire) < target {",
         "caught",
         "threads",
     ),
     (
         "thread-dma-unjoined",
         "src/board.rs",
-        "                self.ppu_join();\n                self.ppu.run_to(t + self.ppu_access);\n                self.ppu.oam_dma_write(value);",
+        "                self.ppu_join(7);\n                self.ppu.run_to(t + self.ppu_access);\n                self.ppu.oam_dma_write(value);",
         "                self.ppu.run_to(t + self.ppu_access);\n                self.ppu.oam_dma_write(value);",
         "caught",
         "threads",

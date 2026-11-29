@@ -61,6 +61,8 @@ pub struct WaitStats {
     /// waited, and joins that waited.
     pub site_wait_us: [u64; SITES],
     pub site_waits: [u64; SITES],
+    /// By site: master ticks the worker was behind the target when a wait began.
+    pub site_lag_ticks: [u64; SITES],
 }
 
 /// (Feature `wait-stats`.) The board's join sites, by its numbering.
@@ -237,7 +239,9 @@ impl PpuWorker {
         {
             let mut stats = self.stats.get();
             stats.joins += 1;
-            if self.shared.done.load(Ordering::Acquire) < target {
+            let behind = self.shared.done.load(Ordering::Acquire);
+            if behind < target {
+                stats.site_lag_ticks[site] += (target - behind) as u64;
                 let start = std::time::Instant::now();
                 while self.shared.done.load(Ordering::Acquire) < target {
                     std::hint::spin_loop();
