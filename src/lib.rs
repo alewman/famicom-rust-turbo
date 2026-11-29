@@ -83,4 +83,9 @@ pub mod ablation {
     /// `pixel_span` does not compose or draw its pixels (the fetches, sprite
     /// evaluation and scrolling still run).
     pub static SKIP_PIXELS: AtomicBool = AtomicBool::new(false);
+    /// Exact switches, for timing a step on a device without a profiler: the
+    /// quiet APU's closed form off (every quiet clock through the loop), and a
+    /// plain tile through `tile_pixels` instead of `tile_plain`.
+    pub static NO_APU_SKIP: AtomicBool = AtomicBool::new(false);
+    pub static NO_TILE_PLAIN: AtomicBool = AtomicBool::new(false);
 }

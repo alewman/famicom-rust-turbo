@@ -620,7 +620,15 @@ impl Ppu {
             // A whole tile: its first dot is a reload (phase 0, dot 9 on).
             if (dot - 1) & 7 == 0 && dot >= 9 && dot + 7 <= last && !self.watch && !skip {
                 let x0 = (dot - 2) as usize;
-                let values = if x0 >= 8 && self.sprite_line[x0..x0 + 8].iter().all(|&s| s == 0) {
+                #[cfg(feature = "ablation")]
+                let plain_off =
+                    crate::ablation::NO_TILE_PLAIN.load(std::sync::atomic::Ordering::Relaxed);
+                #[cfg(not(feature = "ablation"))]
+                let plain_off = false;
+                let values = if !plain_off
+                    && x0 >= 8
+                    && self.sprite_line[x0..x0 + 8].iter().all(|&s| s == 0)
+                {
                     self.tile_plain(&table)
                 } else {
                     self.tile_pixels(x0)

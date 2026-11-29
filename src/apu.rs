@@ -1060,7 +1060,11 @@ impl Apu {
         let mut left = n;
         while left > 0 {
             // Turbo: the stretch before the next timer fires or sample is due, at once.
-            if !self.level_dirty {
+            #[cfg(feature = "ablation")]
+            let skip_off = crate::ablation::NO_APU_SKIP.load(std::sync::atomic::Ordering::Relaxed);
+            #[cfg(not(feature = "ablation"))]
+            let skip_off = false;
+            if !self.level_dirty && !skip_off {
                 let free = self.quiet_free(left);
                 if free > 0 {
                     self.skip_quiet(free);
@@ -1124,9 +1128,13 @@ impl Apu {
             .min(self.noise.timer)
             .min(self.dmc.timer) as i64;
         free = free.min(first + 2 * slow - 1);
-        if self.box_rate > 0 {
-            // The first clock k with phase + k * box_rate >= cpu_hz.
-            let due = (self.cpu_hz - self.phase + self.box_rate - 1) / self.box_rate;
+        // A sample falls due on the first clock k with phase + k * box_rate >=
+        // cpu_hz. Only when this stretch would reach it is k worked out, by a
+        // 32-bit division (the ARM11 divides in software, 64-bit dearest).
+        if self.box_rate > 0 && free > 0 && self.phase + free * self.box_rate >= self.cpu_hz {
+            let gap = (self.cpu_hz - self.phase).max(0) as u32;
+            let rate = self.box_rate as u32;
+            let due = gap.div_ceil(rate) as i64;
             free = free.min(due - 1);
         }
         free.max(0) as u32
