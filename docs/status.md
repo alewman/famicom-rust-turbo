@@ -246,6 +246,28 @@ except `eval-done-unstepped`'s, in `bus`.
 check E829E67D; the CPU thread waited 632 ms in 70,973 of 1,121,161 joins (event due 578 ms
 in 5,811, cartridge write 53 ms in 11,549, every other site 0 ms), the worker busy 1,506 ms.
 
+**Steps 5 and 6 on the New 3DS (2026-11-28, turbo `6f671f9`).** Super Tilt Bro (PAL),
+600 frames, check 25C63A23 in every run and the threaded trace byte-identical to the
+desktop's:
+
+| Build | One thread | PPU worker on core 2 |
+| --- | ---: | ---: |
+| `14b18dc`, the PPU's batching | 23.76 | 35.51 (0.710x) |
+| `78017ec`, the plain bus path | 27.80 | 37.32 (0.746x) |
+| the same, no wait-stats timers | 28.06 | 38.20 (0.764x) |
+| `2d6162b`, the quiet APU in closed form, plain tiles | 27.22 | 38.28 |
+| `6f671f9`, `quiet_free` without a 64-bit division | 28.68 | **40.50 (0.810x)** |
+
+The ARM11 divides in software: with the closed form's division per stretch, switching it
+off ran faster (28.55 against 27.02); with the division only when a stretch reaches a
+sample, the closed form gains (28.68 against 28.39), and plain tiles gain 5% (against
+27.24 without). The switches (`ablation`, measuring only) leave the output exact. Against
+famicom-rust-fast's 11.66, threaded is x3.47. Desktop (WSL): Super Tilt Bro about 1,660
+frames/s one thread and 2,060 threaded. Gate 81 of 81, states 72 of 72, the steps'
+faults `plain-ignores-due` (66 of 81), `plain-no-phase` (28), `apu-skip-past-triangle`
+(3), `apu-skip-parity` (3) and `tile-plain-transparent` (2) caught; `plain-ignores-dmc`
+was an equivalent mutant (no quiet window while the DMC is active) and was replaced.
+
 **ThreadSanitizer, on the gaming PC's WSL (2026-11-28, turbo `8174749`).** `famicom-bench`
 built with `RUSTFLAGS=-Zsanitizer=thread`, `-Zbuild-std`, nightly, `--features threads`,
 run with `FAMICOM_TURBO_THREADS=1` (the `ppu` thread seen running, 2.1 s of CPU in a 3,000-frame
