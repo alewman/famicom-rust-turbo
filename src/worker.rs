@@ -296,10 +296,14 @@ fn run(shared: Arc<Shared>) {
     let mut done = 0u32;
     let mut base = 0i64;
     let mut epoch = 0u32;
+    // When the worker last went idle: it spins for IDLE_SPIN before it sleeps, so
+    // the next run call (a frame later, after the host's own work) finds it awake.
+    let mut idle_since: Option<std::time::Instant> = None;
     loop {
         match shared.state.load(Ordering::Acquire) {
             QUIT => return,
             ACTIVE => {
+                idle_since = None;
                 let now = shared.epoch.load(Ordering::Acquire);
                 if now != epoch {
                     epoch = now;
@@ -328,12 +332,24 @@ fn run(shared: Arc<Shared>) {
                     std::hint::spin_loop();
                 }
             }
-            // Parked between runs; on the 3DS (no std handle to unpark it) it
-            // yields, on a core of its own.
-            #[cfg(not(target_os = "horizon"))]
-            _ => std::thread::park(),
-            #[cfg(target_os = "horizon")]
-            _ => std::thread::yield_now(),
+            _ => {
+                let since = *idle_since.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() < IDLE_SPIN {
+                    std::hint::spin_loop();
+                    continue;
+                }
+                // Then parked; on the 3DS (no std handle to unpark it) it yields,
+                // on a core of its own.
+                #[cfg(not(target_os = "horizon"))]
+                std::thread::park();
+                #[cfg(target_os = "horizon")]
+                std::thread::yield_now();
+            }
         }
     }
 }
+
+/// How long an idle worker spins before it sleeps: longer than a host's work
+/// between two run calls (a frame's picture and samples taken), so waking it is
+/// not on every frame's path.
+const IDLE_SPIN: std::time::Duration = std::time::Duration::from_millis(2);
