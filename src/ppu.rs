@@ -386,6 +386,22 @@ impl Ppu {
                 self.pixel_span(line, dot + 1, last);
                 continue;
             }
+            if self.sprite_dot_ready(line, dot + 1)
+                && self
+                    .events
+                    .first()
+                    .is_none_or(|&(due, _)| due > self.time + ticks)
+            {
+                // Turbo (step 7): the run of the line's dots after 257 up to `time`,
+                // the next delayed effect and dot 340 (`sprite_span`).
+                let mut dots = (time - self.time + ticks - 1).div_euclid(ticks);
+                if let Some(&(due, _)) = self.events.first() {
+                    dots = dots.min((due - self.time - 1).div_euclid(ticks));
+                }
+                let last = (dot as i64 + dots).min(DOTS as i64 - 1) as i32;
+                self.sprite_span(line, dot + 1, last);
+                continue;
+            }
             if (1..DOTS - 4).contains(&dot)
                 && (!(self.on || self.mask & 0x18 != 0 || self.fading != 0)
                     || (self.timing.vblank_line - 1 <= line && line < self.prerender_line))
@@ -550,6 +566,43 @@ impl Ppu {
                 .timing
                 .oam_refresh
                 .is_none_or(|(first, last)| line < first || line > last)
+    }
+
+    /// Turbo (step 7): whether `dot` of `line` is one of a visible line's dots
+    /// 257-340 with rendering on and settled, on which `step` would only do
+    /// `render`'s work (and `dot_work`'s skip sample at DOTS - 3): the same
+    /// conditions as `pixel_dot_ready` (no wake, fade, darkness, OAM corruption
+    /// or refresh line; `dot_work`'s other tests are for dots 1 and 1-256; the
+    /// line's end is left to `step`, which wraps it).
+    #[inline(always)]
+    fn sprite_dot_ready(&self, line: i32, dot: i32) -> bool {
+        (257..DOTS).contains(&dot)
+            && (line as usize) < HEIGHT
+            && self.on
+            && !self.waking
+            && self.fading == 0
+            && !self.dark
+            && self.oam_corrupt.is_none()
+            && self
+                .timing
+                .oam_refresh
+                .is_none_or(|(first, last)| line < first || line > last)
+    }
+
+    /// Turbo (step 7): dots `first..=last` (257-340) of a visible line, each as
+    /// `step` would do it there (`sprite_dot_ready`): its time, the skip sample
+    /// at DOTS - 3, `render`. No delayed effect is due inside (`run_to`) and these
+    /// dots schedule none; nothing inside changes what was tested.
+    fn sprite_span(&mut self, line: i32, first: i32, last: i32) {
+        let ticks = self.dot_ticks;
+        for dot in first..=last {
+            self.time += ticks;
+            self.dot = dot;
+            if dot == DOTS - 3 {
+                self.skip_sample = self.mask & 0x18;
+            }
+            self.render(line, dot);
+        }
     }
 
     /// Fork: dot_work's work on a dot `pixel_dot_ready` passed.

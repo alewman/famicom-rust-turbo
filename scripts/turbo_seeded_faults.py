@@ -234,6 +234,15 @@ FAULTS = [
         "            *entry = self.palette[index];",
         "caught",
     ),
+    # Step 7: the span of a line's dots after the pixels not advancing the time
+    # (its fetches and the sprite lanes' start times at the span's start).
+    (
+        "sprite-span-no-time",
+        "src/ppu.rs",
+        "            self.time += ticks;\n            self.dot = dot;\n            if dot == DOTS - 3 {",
+        "            self.dot = dot;\n            if dot == DOTS - 3 {",
+        "caught",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",
