@@ -375,6 +375,28 @@ faults: `mmc3-irq-unbounded` and `mmc3-irq-unbounded-threads` caught by 2 each,
 cases now on catch-up, the scheduler's faults are caught more widely (`catchup-due-late`,
 `thread-join-no-wait`, `thread-publish-ahead` 79 of 82, from 67).
 
+**The MMC3 tile path, PRG pages, idle JMP and filter-ahead on the Linux machine (2026-11-29,
+turbo `e951f72`, `--jobs 4`).** References, caches and commands as before
+(`external/observable/smb-*`); the oracle famicom-rust-fast `be989fb`.
+
+| Gate | Default build | Worker on (three runs) |
+| --- | --- | --- |
+| The 13 tables and `cases-turbo.tsv`, `--observable` | 1,136 of 1,136 | 1,136 of 1,136 each |
+| Rung 5's passive boards' dumps | 29 of 29 | 29 of 29 each |
+| The APU-heavy 62; rung 5's DMC-using 53 | 62; 53 | 62; 53 each |
+| MMC3: rung 5's family 136 (deferrable 8, the rest 128); the IRQ tests 12 | 136 (8, 128); 12 | the same each |
+| MMC3 games (`external/cases-mmc3-games.tsv`, 8 retail IRQ-split games, `external/cases-mmc3-games.md`) | 8 of 8 | 8 of 8 each |
+| Idle loops (`external/cases-idle.tsv`: a frame-IRQ probe, Super Mario Bros. NTSC and PAL; `external/cases-idle.md`) | 3 of 3 | 3 of 3 each |
+| `scripts/turbo-gate.sh`; `scripts/turbo-states.sh` | 82 of 82; 73 of 73 and Super Tilt Bro 1 of 1 | |
+| `scripts/turbo_seeded_faults.py`, run whole | 36 of 36 as expected, no refusal | |
+
+The new faults on `cases-turbo.tsv`: `cart-irq-copy-stale` 6, `idle-past-due` 6,
+`idle-past-quiet` 1 (deadline_console_invitro), `idle-no-phase` 2, `idle-frame-unchecked` 3,
+`idle-apu-twice-threads` 5, `filter-ahead-history-threads` 65. Applied by hand against the
+games, `cart-irq-copy-stale` is caught by none of the 8. `idle-past-quiet` against the idle
+table: 3 of 3 (the probe on slice 3 in `bus`, the frame IRQ taken late; both Super Mario
+Bros. in `snd`).
+
 **ThreadSanitizer, on the gaming PC's WSL (2026-11-28, turbo `8174749`).** `famicom-bench`
 built with `RUSTFLAGS=-Zsanitizer=thread`, `-Zbuild-std`, nightly, `--features threads`,
 run with `FAMICOM_TURBO_THREADS=1` (the `ppu` thread seen running, 2.1 s of CPU in a 3,000-frame
