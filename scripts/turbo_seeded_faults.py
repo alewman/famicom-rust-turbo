@@ -191,7 +191,10 @@ FAULTS = [
         "caught",
     ),
     # The CPU's bus (step 5): the plain read path taken with the PPU due (an NMI
-    # or a vblank seen late), or with a DMC DMA requested (the DMA a cycle late).
+    # or a vblank seen late), or not flipping the get/put phase (DMA's alignment).
+    # (Taking it with a DMC DMA requested instead is an equivalent mutant: the
+    # APU gives no quiet window while the DMC has a request or bytes left, so the
+    # path's own dmc_request test is a guard.)
     (
         "plain-ignores-due",
         "src/board.rs",
@@ -200,10 +203,10 @@ FAULTS = [
         "caught",
     ),
     (
-        "plain-ignores-dmc",
+        "plain-no-phase",
         "src/board.rs",
-        "            && !self.apu.dmc_request\n            && self.oam_dma_page.is_none()\n            && !frame.dma_stalled",
-        "            && self.oam_dma_page.is_none()\n            && !frame.dma_stalled",
+        "            self.apu_pending += 1;\n            self.put = !self.put;\n            let a = address as usize;",
+        "            self.apu_pending += 1;\n            let a = address as usize;",
         "caught",
     ),
     (
