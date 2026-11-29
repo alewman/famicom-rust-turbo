@@ -731,7 +731,8 @@ impl Ppu {
                 self.oam2_frozen = false;
             }
         }
-        for dot in first.max(65)..=last {
+        let mut dot = first.max(65);
+        while dot <= last {
             self.time = start + (dot - first + 1) as i64 * ticks;
             while let Some(&(due, event)) = self.events.first() {
                 if due > self.time {
@@ -740,12 +741,48 @@ impl Ppu {
                 self.events.remove(0);
                 self.apply(event);
             }
-            self.evaluate(line, dot);
+            if self.eval_done && self.eval_hold < 0 && self.events.is_empty() && dot > 65 {
+                self.evaluation_done_to(dot, last);
+                if (dot..=last).contains(&255) {
+                    self.oam2_frozen = false;
+                }
+                break;
+            }
+            if dot & 1 != 0 && dot != 65 && self.eval_hold < 0 {
+                // evaluate's odd arm.
+                self.oam_bus = self.oam[self.oam_addr as usize];
+            } else {
+                self.evaluate(line, dot);
+            }
             if dot == 255 {
                 self.oam2_frozen = false;
             }
+            dot += 1;
         }
         self.time = start;
+    }
+
+    /// Turbo (step 4): `evaluate` on dots `first..=last` (65 < first, 256 >= last)
+    /// once evaluation is done, no hold and no event pending: every even dot sets the
+    /// bus from secondary OAM (its index no longer moves), notes the address and
+    /// steps it to the next sprite (`(a + 4) & 0xFC`); every odd dot reads OAM there.
+    fn evaluation_done_to(&mut self, first: i32, last: i32) {
+        let evens = (last >> 1) - ((first - 1) >> 1);
+        if evens > 0 {
+            let a = (self.oam_addr.wrapping_add(4) & 0xFC) as u32;
+            let before_last = if evens == 1 {
+                self.oam_addr
+            } else {
+                ((a + 4 * (evens as u32 - 2)) & 0xFF) as u8
+            };
+            self.step_from = before_last;
+            self.oam_addr = ((a + 4 * (evens as u32 - 1)) & 0xFF) as u8;
+        }
+        if last & 1 == 0 {
+            self.oam_bus = self.oam2[self.oam2_index & 31];
+        } else if first <= last {
+            self.oam_bus = self.oam[self.oam_addr as usize];
+        }
     }
 
     /// The rest of `_step` once the dot and line are known.
