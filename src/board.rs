@@ -447,7 +447,9 @@ impl Board {
         #[cfg(feature = "threads")]
         if self.threads_on {
             if let Some(worker) = &self.worker {
-                worker.join(site);
+                // While it waits, this side runs the APU's quiet clocks the
+                // worker has not taken.
+                worker.join(site, Some(&mut self.apu));
             }
         }
         let _ = site;

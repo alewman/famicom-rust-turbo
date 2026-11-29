@@ -266,7 +266,7 @@ impl PpuWorker {
     /// Wait until the worker has run the PPU to the last published target; the
     /// caller may then touch the PPU until it publishes again.
     #[inline(always)]
-    pub fn join(&self, site: usize) {
+    pub fn join(&self, site: usize, mut apu: Option<&mut Apu>) {
         let _ = site;
         let target = self.published;
         #[cfg(feature = "wait-stats")]
@@ -278,6 +278,11 @@ impl PpuWorker {
                 stats.site_lag_ticks[site] += (target - behind) as u64;
                 let start = std::time::Instant::now();
                 while self.shared.done.load(Ordering::Acquire) < target {
+                    if let Some(apu) = apu.as_deref_mut() {
+                        if self.help_apu(apu) {
+                            continue;
+                        }
+                    }
                     std::hint::spin_loop();
                 }
                 let us = start.elapsed().as_micros() as u64;
@@ -291,8 +296,37 @@ impl PpuWorker {
         }
         #[cfg(not(feature = "wait-stats"))]
         while self.shared.done.load(Ordering::Acquire) < target {
+            if let Some(apu) = apu.as_deref_mut() {
+                if self.help_apu(apu) {
+                    continue;
+                }
+            }
             std::hint::spin_loop();
         }
+    }
+
+    /// While the CPU thread waits for the PPU: the quiet clocks handed over that
+    /// no side has claimed, claimed and run here (`apu`: the APU the worker was
+    /// given), after those before them. True if it ran any.
+    #[inline(always)]
+    fn help_apu(&self, apu: &mut Apu) -> bool {
+        let target = self.apu_published;
+        let claimed = self.shared.apu_claimed.load(Ordering::Acquire);
+        if claimed >= target
+            || self
+                .shared
+                .apu_claimed
+                .compare_exchange(claimed, target, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+        {
+            return false;
+        }
+        while self.shared.apu_done.load(Ordering::Acquire) < claimed {
+            std::hint::spin_loop();
+        }
+        apu.run_quiet(target - claimed);
+        self.shared.apu_done.store(target, Ordering::Release);
+        true
     }
 
     /// Let the worker run the APU's quiet clocks up to `total` since the run began
@@ -358,7 +392,7 @@ impl PpuWorker {
 
     /// End a run: joined, and the worker idle (parked).
     pub fn stop(&mut self) {
-        self.join(9);
+        self.join(9, None);
         self.join_apu();
         self.shared.state.store(IDLE, Ordering::Release);
         self.shared
