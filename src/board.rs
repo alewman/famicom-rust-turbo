@@ -121,8 +121,9 @@ pub struct Board {
     apu_pending: u32,
     apu_quiet_until: i64,
     /// (Turbo, the CPU's bus.) This run's cycles may take `read_byte`'s plain path:
-    /// catch-up on, and nothing that looks at every cycle (no bus log, no M2
-    /// count, no snooped reads, no expansion audio). Set when a run begins.
+    /// catch-up on, and nothing else that looks at every cycle (no M2 count, no
+    /// snooped reads, no expansion audio; the bus log the path writes itself, so
+    /// the gate, which reads it, sees this path). Set when a run begins.
     plain: bool,
 }
 
@@ -273,11 +274,7 @@ impl Board {
         self.apu_pending = 0;
         let t = self.t;
         self.apu_reschedule(t);
-        self.plain = self.catch_up
-            && self.bus_log.is_none()
-            && !self.counts_m2
-            && !self.snoop_reads
-            && !self.route_audio;
+        self.plain = self.catch_up && !self.counts_m2 && !self.snoop_reads && !self.route_audio;
         #[cfg(feature = "threads")]
         {
             self.threads_on = self.threaded && self.catch_up;
@@ -629,7 +626,7 @@ impl Board {
         // (so no stall to note; `dma_stalled` is already false), `begin_cycle`'s
         // quiet APU clock counted and the phase flipped, no strobe or output enable
         // pending, `ppu_follow` with the PPU not due (and, threaded, no publish due),
-        // the read, `end_cycle`; the bus log and the disk observer are off (`plain`).
+        // the read, `end_cycle`, the bus log; no disk observer (catch-up).
         let t = self.t + self.cycle_ticks;
         #[cfg(feature = "threads")]
         let publish = self.threads_on && t >= self.publish_at;
@@ -665,6 +662,9 @@ impl Board {
             self.data_bus = value;
             self.internal_bus = value;
             self.end_cycle(frame);
+            if let Some(log) = self.bus_log.as_mut() {
+                log.push(pack_cycle(false, address, value, t));
+            }
             return value;
         }
         self.read_byte_general(address, frame)
