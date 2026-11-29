@@ -193,6 +193,13 @@ with `-Zbuild-std` (it fails to fetch `hashbrown 0.17`); a current nightly would
 Equality on the observables says the worker's results match; it says nothing about the
 aliasing the design notes as unsound.
 
+**On the New 3DS (2026-11-28, turbo `28ec34b`: the PPU worker and APU catch-up; 804 MHz
+and the L2).** Super Tilt Bro (PAL), 600 frames: one thread 18.78 frames/s (0.375x real
+time; before APU catch-up 18.59), the PPU worker on core 2 26.62 frames/s (0.532x), x1.42.
+Check 25C63A23 both ways, and the threaded per-frame trace is byte-identical to the
+desktop's. Against famicom-rust-fast's 11.66 that is x2.28. APU catch-up barely moved one
+thread on the device (x1.01, against x1.11 on the desktop).
+
 **ThreadSanitizer, on the gaming PC's WSL (2026-11-28, turbo `8174749`).** `famicom-bench`
 built with `RUSTFLAGS=-Zsanitizer=thread`, `-Zbuild-std`, nightly, `--features threads`,
 run with `FAMICOM_TURBO_THREADS=1` (the `ppu` thread seen running, 2.1 s of CPU in a 3,000-frame
