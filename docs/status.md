@@ -314,7 +314,8 @@ desktop (famicom-lockstep --observable, one thread and threaded):
 | --- | ---: | ---: |
 | `5b29353` | 35.34 / 53.43 (0.889x) | 10.16 (0.169x, per-dot) |
 | `5b29353` on 6502-rust-fast | 35.52 / 54.03 | 10.32 |
-| `8173c5c`, MMC3 catch-up | 35.27 / 53.32 | **18.22 (0.303x)** |
+| `8173c5c`, MMC3 catch-up | 35.27 / 53.32 | 18.22 (0.303x) |
+| `f247f43`, the worker for MMC3, on 6502-rust-fast | 35.49 / 53.59 (0.892x) | 18.57; threaded **25.21 (0.419x)** |
 
 Checks: SMB 0A45E4E8, SMB3 D2A60AA9, every run. 6502-rust-fast's A/B (same turbo
 commit, same device): +0.5% to +1.6% on every row, so the core is a small share of
