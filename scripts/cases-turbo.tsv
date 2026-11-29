@@ -89,3 +89,4 @@ nes-test-roms/other/oam3	600	$NES_TEST_ROMS/nes-test-roms/other/oam3.nes
 # mid-screen with no PPU access before it.
 turbo-probes/turbo-cnrom-split	600	$PROBES/turbo-cnrom-split.nes
 turbo-probes/turbo-oam-read-late	600	$PROBES/turbo-oam-read-late.nes
+turbo-probes/turbo-apu-quiet	600	$PROBES/turbo-apu-quiet.nes

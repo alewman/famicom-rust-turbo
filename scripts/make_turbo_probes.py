@@ -113,6 +113,17 @@ needs to be seen; no collection ROM reads $2004 there.
     C066: 4C 36 C0  jmp $C036
     C069: 40        rti
     FFFA: 69 C0 00 C0 69 C0
+
+turbo-apu-quiet.nes (NROM): the APU's quiet stretches, which turbo runs in closed form
+(`skip_quiet`), long and short, ending on odd and on even APU cycles, with timers firing
+and samples falling due inside them, heard in the sound. Pulse 1 (its period low byte
+changed each time round), pulse 2 and noise play steadily; every 256 times round the
+triangle (period $1C, a timer that fires every 29 cycles) is started with a linear
+counter of 4, which runs out a few quarter frames later. Each time round, a delay of
+5 cycles times a count that steps 1 to 64 (so the stretch lengths take both parities),
+then a $4015 read (a sync point: the stretch ends there). No collection ROM stresses
+this: apu-skip-past-triangle and apu-skip-parity were caught only by three demos'
+sound (the Linux machine's gate of steps 5-6). Assembled by `assemble` below.
 """
 
 from __future__ import annotations
@@ -166,6 +177,79 @@ def oam_read_late() -> bytes:
     return header + bytes(prg) + bytes(chr_rom)
 
 
+def assemble(program: list) -> bytes:
+    """A list of byte ints, ("label", name), ("bne", name) (a relative branch) and
+    ("jmp", name) (absolute), placed at $C000."""
+    labels, size = {}, 0
+    for item in program:
+        if isinstance(item, tuple) and item[0] == "label":
+            labels[item[1]] = 0xC000 + size
+        elif isinstance(item, tuple):
+            size += 2 if item[0] == "bne" else 3
+        else:
+            size += 1
+    out = bytearray()
+    for item in program:
+        here = 0xC000 + len(out)
+        if isinstance(item, tuple) and item[0] == "label":
+            continue
+        if isinstance(item, tuple) and item[0] == "bne":
+            offset = labels[item[1]] - (here + 2)
+            assert -128 <= offset <= 127, item
+            out += bytes([0xD0, offset & 0xFF])
+        elif isinstance(item, tuple) and item[0] == "jmp":
+            out += bytes([0x4C, labels[item[1]] & 0xFF, labels[item[1]] >> 8])
+        else:
+            out.append(item)
+    return bytes(out)
+
+
+def sta(address: int) -> list:
+    return [0x8D, address & 0xFF, address >> 8]
+
+
+def lda(value: int) -> list:
+    return [0xA9, value]
+
+
+APU_QUIET_PROGRAM = (
+    [0x78, 0xD8, 0xA2, 0xFF, 0x9A]  # sei, cld, ldx #$FF, txs
+    + lda(0x00) + sta(0x2000) + sta(0x2001)  # NMI and rendering off
+    + lda(0x0F) + sta(0x4015)  # pulse 1, pulse 2, triangle, noise on
+    + lda(0x40) + sta(0x4017)  # 4-step frame counter, its IRQ off
+    + lda(0xBF) + sta(0x4000)  # pulse 1: duty 2, length halted, volume 15
+    + lda(0x01) + sta(0x4003)  # pulse 1: period high 1, a length
+    + lda(0x7F) + sta(0x4004)  # pulse 2: duty 1, length halted, volume 15
+    + lda(0x30) + sta(0x4006)
+    + lda(0x02) + sta(0x4007)
+    + lda(0x3F) + sta(0x400C)  # noise: length halted, volume 15
+    + lda(0x04) + sta(0x400E)
+    + lda(0x08) + sta(0x400F)
+    + [0xA0, 0x00]  # ldy #0: times round
+    + [("label", "loop"), 0x98, ("bne", "steady")]  # tya; bne: the triangle only at 0
+    + lda(0x04) + sta(0x4008)  # triangle: linear counter 4, counting down
+    + lda(0x1C) + sta(0x400A)  # period low $1C
+    + lda(0x08) + sta(0x400B)  # period high 0, a length; the linear counter reloads
+    + [("label", "steady"), 0x98, 0x0A]  # tya, asl
+    + sta(0x4002)  # pulse 1's period low byte
+    + [0x98, 0x29, 0x3F, 0xAA, 0xE8]  # tya, and #$3F, tax, inx: 1-64
+    + [("label", "delay"), 0xCA, ("bne", "delay")]  # dex, bne: 5 cycles a time
+    + [0xAD, 0x15, 0x40]  # lda $4015: the stretch ends
+    + [0xC8, ("jmp", "loop"), ("label", "vector"), 0x40]  # iny, jmp; rti
+)
+
+
+def apu_quiet() -> bytes:
+    code = assemble(APU_QUIET_PROGRAM)
+    prg = bytearray(0x4000)
+    prg[0 : len(code)] = code
+    vector = 0xC000 + len(code) - 1  # the rti
+    prg[0x3FFA:0x4000] = bytes([vector & 0xFF, vector >> 8, 0x00, 0xC0, vector & 0xFF, vector >> 8])
+    chr_rom = bytearray(0x2000)
+    header = b"NES\x1a" + bytes([1, 1, 0x00, 0x00]) + bytes(8)
+    return header + bytes(prg) + bytes(chr_rom)
+
+
 def main() -> int:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "external/probes"
     out.mkdir(parents=True, exist_ok=True)
@@ -173,6 +257,8 @@ def main() -> int:
     print(out / "turbo-cnrom-split.nes")
     (out / "turbo-oam-read-late.nes").write_bytes(oam_read_late())
     print(out / "turbo-oam-read-late.nes")
+    (out / "turbo-apu-quiet.nes").write_bytes(apu_quiet())
+    print(out / "turbo-apu-quiet.nes")
     return 0
 
 
