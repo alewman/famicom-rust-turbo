@@ -113,6 +113,13 @@ pub struct Board {
     /// (Turbo, threads.) CPU cycles between publishes (64 unless the host sets it).
     #[cfg(feature = "threads")]
     publish_cycles: i64,
+    /// (Turbo, threads.) The APU's quiet clocks go to the worker this run (not with
+    /// expansion audio, whose level the board sets every cycle), and how many of
+    /// them had been handed over at the last flush.
+    #[cfg(feature = "threads")]
+    apu_offload: bool,
+    #[cfg(feature = "threads")]
+    apu_given_at_flush: u32,
     /// (wait-stats) The event joins that waited, by the PPU line they ran to:
     /// (waits, ticks behind, microseconds).
     #[cfg(feature = "wait-stats")]
@@ -256,6 +263,10 @@ impl Board {
             publish_at: 0,
             #[cfg(feature = "threads")]
             publish_cycles: 64,
+            #[cfg(feature = "threads")]
+            apu_offload: false,
+            #[cfg(feature = "threads")]
+            apu_given_at_flush: 0,
             #[cfg(feature = "wait-stats")]
             event_waits: Default::default(),
             #[cfg(feature = "wait-stats")]
@@ -326,8 +337,10 @@ impl Board {
                 }
             }
             if self.threads_on {
+                self.apu_offload = !self.route_audio;
+                self.apu_given_at_flush = 0;
                 if let Some(worker) = &mut self.worker {
-                    worker.start(&mut self.ppu);
+                    worker.start(&mut self.ppu, &mut self.apu);
                     #[cfg(feature = "wait-stats")]
                     {
                         self.run_began =
@@ -384,12 +397,24 @@ impl Board {
     /// at it: a register access, the end of a run).
     #[inline(always)]
     fn apu_flush(&mut self) {
+        // Turbo, threads: the clocks handed to the worker run there; wait for them,
+        // and run the rest here, after them.
+        #[allow(unused_mut)]
+        let mut pending = self.apu_pending;
+        #[cfg(feature = "threads")]
+        if let Some(worker) = &self.worker {
+            let given = worker.apu_published();
+            if given != self.apu_given_at_flush {
+                worker.finish_apu(&mut self.apu);
+                pending -= given - self.apu_given_at_flush;
+                self.apu_given_at_flush = given;
+            }
+        }
         // The board's copy of the abort is the one it cleared; the APU reads it
         // (quiet_clocks) and may set it.
         self.apu.dmc_abort = self.apu_dmc_abort;
-        let pending = self.apu_pending;
+        self.apu_pending = 0;
         if pending != 0 {
-            self.apu_pending = 0;
             // All counted inside the quiet window quiet_clocks gave.
             self.apu.run_quiet(pending);
         }
@@ -437,6 +462,9 @@ impl Board {
             self.publish_at = t + self.publish_cycles * self.cycle_ticks;
             if let Some(worker) = &mut self.worker {
                 worker.publish(t);
+                if self.apu_offload {
+                    worker.publish_apu(self.apu_given_at_flush + self.apu_pending);
+                }
             }
         }
         #[cfg(not(feature = "threads"))]

@@ -243,6 +243,16 @@ FAULTS = [
         "            self.dot = dot;\n            if dot == DOTS - 3 {",
         "caught",
     ),
+    # Step 8 (threads): the APU's flush not finishing the quiet clocks handed to
+    # the worker before the CPU side touches the APU.
+    (
+        "thread-apu-unfinished",
+        "src/board.rs",
+        "                worker.finish_apu(&mut self.apu);",
+        "",
+        "caught",
+        "threads",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",

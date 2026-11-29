@@ -20,6 +20,7 @@
 //! cartridge out of the PPU; until it is made, this stays behind the feature,
 //! off by default, for measuring only.
 
+use crate::apu::Apu;
 use crate::ppu::Ppu;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -39,6 +40,16 @@ struct Shared {
     base: std::sync::Mutex<i64>,
     target: AtomicU32,
     done: AtomicU32,
+    /// (Turbo, the APU's quiet clocks.) The APU, and the clocks handed over and
+    /// run since the run began: the worker runs them when the PPU has no target.
+    apu: AtomicPtr<Apu>,
+    apu_target: AtomicU32,
+    apu_done: AtomicU32,
+    /// The end of the clocks some side has claimed to run. A range is claimed by
+    /// moving this from its start to its end (compare and swap), so each runs
+    /// once; its claimant runs it only once `apu_done` reaches its start, so the
+    /// clocks run in order, whichever side runs them.
+    apu_claimed: AtomicU32,
     /// (Feature `wait-stats`, measuring only.) Microseconds the worker has spent
     /// running the PPU, over its whole life.
     #[cfg(feature = "wait-stats")]
@@ -87,6 +98,7 @@ pub struct PpuWorker {
     handle: Option<JoinHandle<()>>,
     base: i64,
     published: u32,
+    apu_published: u32,
     #[cfg(feature = "wait-stats")]
     stats: std::cell::Cell<WaitStats>,
     /// (wait-stats) The last join's wait, if it waited: ticks behind, microseconds.
@@ -158,6 +170,10 @@ impl PpuWorker {
             base: std::sync::Mutex::new(0),
             target: AtomicU32::new(0),
             done: AtomicU32::new(0),
+            apu: AtomicPtr::new(std::ptr::null_mut()),
+            apu_target: AtomicU32::new(0),
+            apu_done: AtomicU32::new(0),
+            apu_claimed: AtomicU32::new(0),
             #[cfg(feature = "wait-stats")]
             busy_us: AtomicU32::new(0),
         });
@@ -169,6 +185,7 @@ impl PpuWorker {
             handle: None,
             base: 0,
             published: 0,
+            apu_published: 0,
             #[cfg(feature = "wait-stats")]
             stats: Default::default(),
             #[cfg(feature = "wait-stats")]
@@ -184,6 +201,10 @@ impl PpuWorker {
             base: std::sync::Mutex::new(0),
             target: AtomicU32::new(0),
             done: AtomicU32::new(0),
+            apu: AtomicPtr::new(std::ptr::null_mut()),
+            apu_target: AtomicU32::new(0),
+            apu_done: AtomicU32::new(0),
+            apu_claimed: AtomicU32::new(0),
             #[cfg(feature = "wait-stats")]
             busy_us: AtomicU32::new(0),
         });
@@ -197,6 +218,7 @@ impl PpuWorker {
             handle: Some(handle),
             base: 0,
             published: 0,
+            apu_published: 0,
             #[cfg(feature = "wait-stats")]
             stats: Default::default(),
             #[cfg(feature = "wait-stats")]
@@ -206,13 +228,18 @@ impl PpuWorker {
 
     /// Start a run: the worker may run `ppu` from now on, to published targets.
     /// The PPU must not move until [`PpuWorker::stop`].
-    pub fn start(&mut self, ppu: &mut Ppu) {
+    pub fn start(&mut self, ppu: &mut Ppu, apu: &mut Apu) {
         self.base = ppu.time;
         *self.shared.base.lock().unwrap() = self.base;
         self.published = 0;
+        self.apu_published = 0;
         self.shared.target.store(0, Ordering::Relaxed);
         self.shared.done.store(0, Ordering::Relaxed);
+        self.shared.apu_target.store(0, Ordering::Relaxed);
+        self.shared.apu_done.store(0, Ordering::Relaxed);
+        self.shared.apu_claimed.store(0, Ordering::Relaxed);
         self.shared.ppu.store(ppu as *mut Ppu, Ordering::Relaxed);
+        self.shared.apu.store(apu as *mut Apu, Ordering::Relaxed);
         self.shared.epoch.fetch_add(1, Ordering::Release);
         self.shared.state.store(ACTIVE, Ordering::Release);
         if let Some(handle) = &self.handle {
@@ -268,6 +295,59 @@ impl PpuWorker {
         }
     }
 
+    /// Let the worker run the APU's quiet clocks up to `total` since the run began
+    /// (all counted inside the quiet window the APU gave, in order).
+    #[inline(always)]
+    pub fn publish_apu(&mut self, total: u32) {
+        if total > self.apu_published {
+            self.apu_published = total;
+            self.shared.apu_target.store(total, Ordering::Release);
+        }
+    }
+
+    /// The clocks handed to the worker so far this run.
+    #[inline(always)]
+    pub fn apu_published(&self) -> u32 {
+        self.apu_published
+    }
+
+    /// Every quiet clock handed over run: those the worker has not claimed are
+    /// claimed and run here (on `apu`, the APU the worker was given), after the
+    /// worker's; the caller may then touch the APU until it hands over more.
+    #[inline(always)]
+    pub fn finish_apu(&self, apu: &mut Apu) {
+        let target = self.apu_published;
+        loop {
+            let claimed = self.shared.apu_claimed.load(Ordering::Acquire);
+            if claimed >= target {
+                break;
+            }
+            if self
+                .shared
+                .apu_claimed
+                .compare_exchange(claimed, target, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                while self.shared.apu_done.load(Ordering::Acquire) < claimed {
+                    std::hint::spin_loop();
+                }
+                apu.run_quiet(target - claimed);
+                self.shared.apu_done.store(target, Ordering::Release);
+                return;
+            }
+        }
+        self.join_apu();
+    }
+
+    /// Wait until every quiet clock handed over has run.
+    #[inline(always)]
+    pub fn join_apu(&self) {
+        let target = self.apu_published;
+        while self.shared.apu_done.load(Ordering::Acquire) < target {
+            std::hint::spin_loop();
+        }
+    }
+
     /// (Feature `wait-stats`, measuring only.) The time so far; read joined.
     #[cfg(feature = "wait-stats")]
     pub fn stats(&self) -> WaitStats {
@@ -279,9 +359,13 @@ impl PpuWorker {
     /// End a run: joined, and the worker idle (parked).
     pub fn stop(&mut self) {
         self.join(9);
+        self.join_apu();
         self.shared.state.store(IDLE, Ordering::Release);
         self.shared
             .ppu
+            .store(std::ptr::null_mut(), Ordering::Relaxed);
+        self.shared
+            .apu
             .store(std::ptr::null_mut(), Ordering::Relaxed);
     }
 }
@@ -340,7 +424,27 @@ fn run(shared: Arc<Shared>) {
                     }
                     done = target;
                     shared.done.store(done, Ordering::Release);
-                } else {
+                }
+                // The APU's quiet clocks handed over since, if no one has claimed
+                // them (the CPU thread claims the rest when it needs the APU).
+                let apu_target = shared.apu_target.load(Ordering::Acquire);
+                let claimed = shared.apu_claimed.load(Ordering::Acquire);
+                if apu_target > claimed
+                    && shared
+                        .apu_claimed
+                        .compare_exchange(claimed, apu_target, Ordering::AcqRel, Ordering::Acquire)
+                        .is_ok()
+                {
+                    while shared.apu_done.load(Ordering::Acquire) < claimed {
+                        std::hint::spin_loop();
+                    }
+                    let apu = shared.apu.load(Ordering::Relaxed);
+                    // SAFETY (the module's note): the CPU thread touches the APU
+                    // only after these clocks are done, and reads only its own
+                    // copies of the APU's outputs meanwhile; the clocks are quiet.
+                    unsafe { (*apu).run_quiet(apu_target - claimed) };
+                    shared.apu_done.store(apu_target, Ordering::Release);
+                } else if target <= done {
                     std::hint::spin_loop();
                 }
             }
