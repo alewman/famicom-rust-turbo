@@ -133,6 +133,13 @@ pub struct Board {
     /// anything looks at it), and the last cycle time they may be counted for.
     apu_pending: u32,
     apu_quiet_until: i64,
+    /// (Turbo.) The APU's outputs the board reads every cycle (its IRQ line, the
+    /// DMC's DMA request and abort), as of the last time this side ran or touched
+    /// it (`apu_seen`): the deferred quiet clocks never change them. The board
+    /// clears the abort here; `apu_flush` hands it back before the APU runs.
+    apu_irq: bool,
+    apu_dmc_request: bool,
+    apu_dmc_abort: bool,
     /// (Turbo, the CPU's bus.) This run's cycles may take `read_byte`'s plain path:
     /// catch-up on, and nothing else that looks at every cycle (no M2 count, no
     /// snooped reads, no expansion audio; the bus log the path writes itself, so
@@ -260,6 +267,9 @@ impl Board {
             put: false,
             apu_pending: 0,
             apu_quiet_until: i64::MIN,
+            apu_irq: false,
+            apu_dmc_request: false,
+            apu_dmc_abort: false,
             plain: false,
             machine,
         }
@@ -292,6 +302,7 @@ impl Board {
         self.refresh_chr_view();
         self.ppu_seen();
         self.put = self.apu.put;
+        self.apu_seen();
         self.apu_pending = 0;
         let t = self.t;
         self.apu_reschedule(t);
@@ -373,12 +384,24 @@ impl Board {
     /// at it: a register access, the end of a run).
     #[inline(always)]
     fn apu_flush(&mut self) {
+        // The board's copy of the abort is the one it cleared; the APU reads it
+        // (quiet_clocks) and may set it.
+        self.apu.dmc_abort = self.apu_dmc_abort;
         let pending = self.apu_pending;
         if pending != 0 {
             self.apu_pending = 0;
             // All counted inside the quiet window quiet_clocks gave.
             self.apu.run_quiet(pending);
         }
+    }
+
+    /// (Turbo.) Copy what the board reads of the APU every cycle, after this side
+    /// ran or touched it.
+    #[inline(always)]
+    fn apu_seen(&mut self) {
+        self.apu_irq = self.apu.irq;
+        self.apu_dmc_request = self.apu.dmc_request;
+        self.apu_dmc_abort = self.apu.dmc_abort;
     }
 
     /// (Turbo.) After the APU has run or been touched at cycle time `t`: until when
@@ -538,6 +561,7 @@ impl Board {
 
     pub fn power(&mut self) {
         self.apu.power();
+        self.apu_seen();
         self.ppu.resetting = self.machine.ppu_reset_at_power;
         self.ppu_seen();
     }
@@ -545,7 +569,9 @@ impl Board {
     /// The reset button: the APU always, the PPU only where the console wires
     /// it, and the cartridge sees M2 stop.
     pub fn reset(&mut self) {
+        self.apu_flush();
         self.apu.reset();
+        self.apu_seen();
         if self.machine.reset_resets_ppu {
             self.ppu.reset();
         }
@@ -605,6 +631,7 @@ impl Board {
             }
             self.put = self.apu.put;
             self.apu_reschedule(t);
+            self.apu_seen();
         }
         // Turbo, threads: the controllers are handed `&Ppu`.
         if self.strobe.is_some() || self.pad_oe >= 0 {
@@ -645,8 +672,10 @@ impl Board {
     pub fn idle_cycle(&mut self) {
         let t = self.t + self.cycle_ticks;
         self.t = t;
+        self.apu_flush();
         self.apu.clock();
         self.put = self.apu.put;
+        self.apu_seen();
         self.ppu.run_to(t);
         self.ppu_seen();
     }
@@ -661,7 +690,7 @@ impl Board {
         // Fork: the external line tested before the cartridge's (a call);
         // both are reads without effects, so the order changes nothing.
         // Turbo: a board that says irq_never is not asked (its irq() is false).
-        let irq = self.apu.irq || self.external_irq || (self.cart_irq && self.ppu.cart.irq());
+        let irq = self.apu_irq || self.external_irq || (self.cart_irq && self.ppu.cart.irq());
         if irq != self.irq {
             self.irq = irq;
             if irq {
@@ -703,8 +732,8 @@ impl Board {
             && t < self.ppu_due
             && !publish
             && !skip
-            && !self.apu.dmc_abort
-            && !self.apu.dmc_request
+            && !self.apu_dmc_abort
+            && !self.apu_dmc_request
             && self.oam_dma_page.is_none()
             && !frame.dma_stalled
             && self.strobe.is_none()
@@ -736,13 +765,13 @@ impl Board {
     #[inline(never)]
     fn read_byte_general(&mut self, address: u16, frame: &mut Frame) -> u8 {
         let mut stalled = false;
-        if self.apu.dmc_abort {
-            self.apu.dmc_abort = false;
+        if self.apu_dmc_abort {
+            self.apu_dmc_abort = false;
             frame.note_stall();
             self.repeat_read(address, frame);
             stalled = true;
         }
-        if (self.oam_dma_page.is_some() || self.apu.dmc_request)
+        if (self.oam_dma_page.is_some() || self.apu_dmc_request)
             && (!self.halts_on_opcode || self.opcode_read)
         {
             if !stalled {
@@ -770,7 +799,7 @@ impl Board {
     }
 
     pub fn write_byte(&mut self, address: u16, value: u8, frame: &mut Frame) {
-        self.apu.dmc_abort = false;
+        self.apu_dmc_abort = false;
         let t = self.begin_cycle(address, false);
         let early = self.data_bus;
         self.data_bus = value;
@@ -883,6 +912,7 @@ impl Board {
             let status = self.apu.read_status();
             let t = self.t;
             self.apu_reschedule(t);
+            self.apu_seen();
             return status | (self.internal_bus & 0x20);
         } else if address == 0x4016 || address == 0x4017 {
             // Turbo, threads: the controllers are handed `&Ppu`.
@@ -971,6 +1001,7 @@ impl Board {
             self.apu.write(address, value);
             let t = self.t;
             self.apu_reschedule(t);
+            self.apu_seen();
         }
     }
 
@@ -983,12 +1014,12 @@ impl Board {
         let page = self.oam_dma_page.take();
         let mut oam_next: u32 = if page.is_some() { 0 } else { 256 };
         let mut oam_value: Option<u8> = None;
-        let mut dmc_age: Option<u32> = if self.apu.dmc_request { Some(0) } else { None };
+        let mut dmc_age: Option<u32> = if self.apu_dmc_request { Some(0) } else { None };
         self.repeat_read(address, frame);
         loop {
             if let Some(age) = dmc_age.as_mut() {
                 *age += 1;
-            } else if self.apu.dmc_request {
+            } else if self.apu_dmc_request {
                 dmc_age = Some(0);
             }
             if oam_next == 256 && oam_value.is_none() && dmc_age.is_none() {
@@ -996,10 +1027,13 @@ impl Board {
             }
             let get = self.put;
             if get && dmc_age.is_some_and(|age| age >= 2) {
+                self.apu_flush();
                 let dmc_address = self.apu.dmc_address();
                 let t = self.begin_cycle(decoded(dmc_address, address), true);
                 let value = self.dma_read(dmc_address, address, t);
+                self.apu_flush();
                 self.apu.dmc_fill(value);
+                self.apu_seen();
                 self.end_cycle(frame);
                 frame.note_stall();
                 dmc_age = None;
@@ -1052,6 +1086,7 @@ impl Board {
             let status = self.apu.read_status();
             let t = self.t;
             self.apu_reschedule(t);
+            self.apu_seen();
             return status | (external & 0x20);
         }
         if register == 0x4016 || register == 0x4017 {
@@ -1200,6 +1235,7 @@ impl Board {
         std::mem::swap(&mut ppu.cart, &mut self.ppu.cart);
         self.ppu = ppu;
         self.apu = apu;
+        self.apu_seen();
         self.analogue = analogue;
         self.ram = fields.ram;
         self.microphone = fields.microphone;
