@@ -223,12 +223,8 @@ FAULTS = [
     (
         "apu-skip-parity",
         "src/apu.rs",
-        "        if m & 1 != 0 {
-            self.put = !self.put;
-        }",
-        "        if m & 1 == 2 {
-            self.put = !self.put;
-        }",
+        "        if m & 1 != 0 {\n            self.put = !self.put;\n        }",
+        "        if m & 1 == 2 {\n            self.put = !self.put;\n        }",
         "caught",
     ),
     (

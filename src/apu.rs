@@ -1125,6 +1125,9 @@ impl Apu {
             .min(self.dmc.timer) as i64;
         free = free.min(first + 2 * slow - 1);
         if self.box_rate > 0 {
+            // The first clock k with phase + k * box_rate >= cpu_hz (a ceiling
+            // division; signed, as the numerator may be 0).
+            #[allow(clippy::manual_div_ceil)]
             let due = (self.cpu_hz - self.phase + self.box_rate - 1) / self.box_rate;
             free = free.min(due - 1);
         }
