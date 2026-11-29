@@ -210,10 +210,25 @@ impl System {
         let end = self.cpu.bus.t + cycles * self.cpu.bus.cycle_ticks;
         self.cpu.bus.begin_catch_up();
         while self.cpu.bus.t < end {
-            self.cpu_step();
-            self.instructions += 1;
+            self.idle_step(end, u64::MAX);
         }
         self.cpu.bus.end_catch_up();
+    }
+
+    /// (Turbo.) One instruction; if it left PC where it was, the iterations of
+    /// an idle `JMP` to itself that follow, in bulk where the board can
+    /// ([`Board::idle_jump`]), each starting before `end` and while the frame
+    /// count is below `frame` (the run's own conditions: the step itself may
+    /// have caught the PPU up to a new frame).
+    #[inline(always)]
+    fn idle_step(&mut self, end: i64, frame: u64) {
+        let pc = self.cpu.pc;
+        self.cpu_step();
+        self.instructions += 1;
+        if self.cpu.pc == pc && self.cpu.bus.frame() < frame {
+            let cpu = &mut self.cpu;
+            self.instructions += cpu.bus.idle_jump(pc, end, &cpu.frame);
+        }
     }
 
     /// Run until the PPU has started `frames` more frames.
@@ -224,8 +239,8 @@ impl System {
         // it reads the board's copy (docs/multicore-design.md).
         self.cpu.bus.begin_catch_up();
         while self.cpu.bus.frame() < target {
-            self.cpu_step();
-            self.instructions += 1;
+            // The frame count changes only at ppu_due, where idle_jump stops.
+            self.idle_step(i64::MAX, target);
         }
         self.cpu.bus.end_catch_up();
     }

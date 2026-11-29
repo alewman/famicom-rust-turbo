@@ -832,6 +832,102 @@ impl Board {
         self.read_byte_general(address, frame)
     }
 
+    /// (Turbo.) The CPU is at an instruction boundary on `pc` after a step that
+    /// left `pc` where it was. If that is `JMP pc` (an idle loop: $4C and its
+    /// operand `pc`) and every cycle of more iterations of it would take
+    /// `read_byte`'s plain path, run those iterations here in bulk, while each
+    /// starts before `end`, and return how many. Each is three plain reads (the
+    /// opcode, the operand's two bytes) that change nothing but the time: a quiet
+    /// APU clock counted and the phase flipped, the data bus, the bus log, and
+    /// threaded, the worker's targets published at the cycles the general path
+    /// publishes them. Nothing the CPU polls changes inside the stretch: its
+    /// requests are clear (`frame`), and the board's lines move only at
+    /// `ppu_due`, the end of the APU's quiet window and a register access, so
+    /// each iteration's poll sees nothing and the CPU's state stays as one
+    /// iteration leaves it (JMP sets only `pc`).
+    pub fn idle_jump(&mut self, pc: u16, end: i64, frame: &Frame) -> u64 {
+        #[cfg(feature = "ablation")]
+        if crate::ablation::SKIP_APU.load(std::sync::atomic::Ordering::Relaxed) {
+            return 0;
+        }
+        if !self.plain
+            || frame.requests != 0
+            || frame.polled.is_some()
+            || frame.polled_i.is_some()
+            || frame.deferred.is_some()
+            || frame.reset_pending
+            || frame.halted
+            || frame.dma_stalled
+            || self.apu_dmc_abort
+            || self.apu_dmc_request
+            || self.oam_dma_page.is_some()
+            || self.strobe.is_some()
+            || self.pad_oe >= 0
+        {
+            return 0;
+        }
+        let a = pc as usize;
+        // The three bytes as the plain path reads them, all in RAM or all in PRG.
+        if !(a <= 0x1FFD || ((0x8000..=0xFFFD).contains(&a) && self.prg_direct)) {
+            return 0;
+        }
+        let read = |board: &Board, a: usize| {
+            if a < 0x2000 {
+                board.ram[a & 0x7FF]
+            } else {
+                board.prg_rom[board.prg_pages[(a >> 13) & 3] + (a & 0x1FFF)]
+            }
+        };
+        let (opcode, low, high) = (read(self, a), read(self, a + 1), read(self, a + 2));
+        if opcode != 0x4C || u16::from_le_bytes([low, high]) != pc {
+            return 0;
+        }
+        // end_cycle would change nothing: the lines are as the CPU last saw them.
+        let cart = self.cart_irq
+            && if self.cart_due {
+                self.cart_irq_seen
+            } else {
+                self.ppu.cart.irq()
+            };
+        if (self.apu_irq || self.external_irq || cart) != self.irq || self.ppu_nmi != self.nmi {
+            return 0;
+        }
+        let ct = self.cycle_ticks;
+        // The last cycle a plain read may have.
+        let last = self.apu_quiet_until.min(self.ppu_due - 1);
+        let mut t = self.t;
+        let mut n = 0u64;
+        while t < end && t + 3 * ct <= last {
+            #[cfg(feature = "threads")]
+            if self.threads_on && t + 3 * ct >= self.publish_at {
+                for k in 1..=3 {
+                    self.apu_pending += 1;
+                    self.ppu_publish(t + k * ct);
+                }
+                self.apu_pending -= 3;
+            }
+            if let Some(log) = self.bus_log.as_mut() {
+                log.push(pack_cycle(false, pc, opcode, t + ct));
+                log.push(pack_cycle(false, pc.wrapping_add(1), low, t + 2 * ct));
+                log.push(pack_cycle(false, pc.wrapping_add(2), high, t + 3 * ct));
+            }
+            t += 3 * ct;
+            self.apu_pending += 3;
+            n += 1;
+        }
+        if n != 0 {
+            self.t = t;
+            // Three flips each: one net flip an iteration.
+            if n & 1 != 0 {
+                self.put = !self.put;
+            }
+            self.opcode_read = false;
+            self.data_bus = high;
+            self.internal_bus = high;
+        }
+        n
+    }
+
     /// `read_byte` for every cycle that is not plain.
     #[inline(never)]
     fn read_byte_general(&mut self, address: u16, frame: &mut Frame) -> u8 {

@@ -287,6 +287,46 @@ FAULTS = [
         "            self.refresh_chr_view();\n            if self.cart_due {\n                let _ = self.ppu.cart.irq();",
         "caught",
     ),
+    # Step 12, the idle JMP run in bulk: an iteration past the PPU's due time or
+    # past the APU's quiet window, the get/put phase not flipped over an odd
+    # count, the frame target not checked after the step (the run's stop missed),
+    # and threaded, the APU clocks handed to the worker at a publish counted twice.
+    (
+        "idle-past-due",
+        "src/board.rs",
+        "        let last = self.apu_quiet_until.min(self.ppu_due - 1);",
+        "        let last = self.apu_quiet_until.min(self.ppu_due + 2 * ct);",
+        "caught",
+    ),
+    (
+        "idle-past-quiet",
+        "src/board.rs",
+        "        let last = self.apu_quiet_until.min(self.ppu_due - 1);",
+        "        let last = (self.apu_quiet_until + 3 * ct).min(self.ppu_due - 1);",
+        "caught",
+    ),
+    (
+        "idle-no-phase",
+        "src/board.rs",
+        "            // Three flips each: one net flip an iteration.\n            if n & 1 != 0 {",
+        "            // Three flips each: one net flip an iteration.\n            if false {",
+        "caught",
+    ),
+    (
+        "idle-frame-unchecked",
+        "src/system.rs",
+        "        if self.cpu.pc == pc && self.cpu.bus.frame() < frame {",
+        "        if self.cpu.pc == pc {",
+        "caught",
+    ),
+    (
+        "idle-apu-twice-threads",
+        "src/board.rs",
+        "                self.apu_pending -= 3;\n",
+        "",
+        "caught",
+        "threads",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",
