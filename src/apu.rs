@@ -1322,7 +1322,10 @@ impl Apu {
             let split = h.saturating_sub(start).min(span);
             let from = start.min(h);
             let mut total = 0.0;
-            for (tap, x) in self.taps[..split].iter().zip(&self.history[from..from + split]) {
+            for (tap, x) in self.taps[..split]
+                .iter()
+                .zip(&self.history[from..from + split])
+            {
                 total += tap * x;
             }
             for (tap, x) in self.taps[split..]

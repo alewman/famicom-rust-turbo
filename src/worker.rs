@@ -466,8 +466,10 @@ fn run(shared: Arc<Shared>) {
                     // the PPU between its publish and its join, and the target is
                     // before every time the CPU thread must handle itself.
                     #[cfg(feature = "wait-stats")]
-                    let (start, before) =
-                        (std::time::Instant::now(), visible_position(unsafe { &*ppu }));
+                    let (start, before) = (
+                        std::time::Instant::now(),
+                        visible_position(unsafe { &*ppu }),
+                    );
                     unsafe { (*ppu).run_to(base + target as i64) };
                     #[cfg(feature = "wait-stats")]
                     {
