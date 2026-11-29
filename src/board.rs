@@ -87,8 +87,7 @@ pub struct Board {
     /// ([`Ppu::next_due`]); `i64::MIN` while catch-up is off (every cycle).
     ppu_due: i64,
     /// (Turbo.) This run's catch-up is for a `ppu_deferrable` board, not a
-    /// passive one: the PPU is also caught up before `irq_quiet_until`, and no
-    /// worker runs it (its fetches touch the cartridge).
+    /// passive one: the PPU is also caught up before `irq_quiet_until`.
     cart_due: bool,
     /// (Turbo.) The cartridge may raise IRQ (not `irq_never`); when false the
     /// end of each cycle does not ask it.
@@ -327,7 +326,14 @@ impl Board {
         self.plain = self.catch_up && !self.counts_m2 && !self.snoop_reads && !self.route_audio;
         #[cfg(feature = "threads")]
         {
-            self.threads_on = self.threaded && self.catch_up && !self.cart_due;
+            // A deferrable board's fetches touch the cartridge (MMC3: its A12 filter
+            // and counter) from the worker. The CPU side touches those only joined
+            // (writes at $8000-$FFFF; `next_due`'s `irq_quiet_until` after a catch
+            // up), and the worker never runs to `ppu_due`, which is before any
+            // fetch could raise the IRQ: it never changes what `irq()` returns.
+            // The CPU side's other uses (PRG reads, PRG RAM writes, `irq()`) are
+            // other memory. (The prototype's soundness note applies here too.)
+            self.threads_on = self.threaded && self.catch_up;
             if self.threads_on && self.worker.is_none() {
                 #[cfg(target_os = "horizon")]
                 {

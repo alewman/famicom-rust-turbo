@@ -262,6 +262,16 @@ FAULTS = [
         "        if true || m.irq || !m.irq_enabled {",
         "caught",
     ),
+    # The same with the worker on: unbounded, the worker runs the fetch that
+    # raises the IRQ, which the CPU side then reads late.
+    (
+        "mmc3-irq-unbounded-threads",
+        "src/cartridge/mmc3.rs",
+        "        if m.irq || !m.irq_enabled {",
+        "        if true || m.irq || !m.irq_enabled {",
+        "caught",
+        "threads",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",
