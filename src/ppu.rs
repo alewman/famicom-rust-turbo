@@ -608,15 +608,38 @@ impl Ppu {
                 before = ((base + x0 + 6) as i64, values[6], at(dot + 6));
                 newest = ((base + x0 + 7) as i64, values[7], at(dot + 7));
                 let v = self.v;
-                self.time = at(dot + 1);
-                self.nt_latch = self.fetch(0x2000 | (v & 0x0FFF));
-                self.time = at(dot + 3);
-                self.at_byte = self.fetch(Self::attribute_address(v));
-                let pattern = self.bg_pattern(v);
-                self.time = at(dot + 5);
-                self.lo_latch = self.fetch(pattern);
-                self.time = at(dot + 7);
-                self.hi_latch = self.fetch(pattern | 8);
+                match self.chr_view {
+                    // The four fetches through the view, as `fetch` makes them when
+                    // no octal address or buffer refill is pending (both come only
+                    // from register accesses, never mid-span, and the first fetch
+                    // spends them): CIRAM for the nametable and attribute bytes,
+                    // the two pattern bytes from one window.
+                    Some(view)
+                        if view.ciram_nametables()
+                            && self.octal.is_none()
+                            && !self.refill_from_fetch =>
+                    {
+                        let ciram = |address: u16| {
+                            let a10 = view.ciram_a10(address).unwrap_or(0) as usize;
+                            (a10 << 10) | (address as usize & 0x3FF)
+                        };
+                        self.nt_latch = self.ciram[ciram(0x2000 | (v & 0x0FFF))];
+                        self.at_byte = self.ciram[ciram(Self::attribute_address(v))];
+                        (self.lo_latch, self.hi_latch) = view.pattern_pair(self.bg_pattern(v));
+                        self.bus_data = self.hi_latch;
+                    }
+                    _ => {
+                        self.time = at(dot + 1);
+                        self.nt_latch = self.fetch(0x2000 | (v & 0x0FFF));
+                        self.time = at(dot + 3);
+                        self.at_byte = self.fetch(Self::attribute_address(v));
+                        let pattern = self.bg_pattern(v);
+                        self.time = at(dot + 5);
+                        self.lo_latch = self.fetch(pattern);
+                        self.time = at(dot + 7);
+                        self.hi_latch = self.fetch(pattern | 8);
+                    }
+                }
                 self.at_latch = (self.at_byte >> (((v >> 4) & 4) | (v & 2))) & 3;
                 self.v = if v & 0x1F == 31 {
                     (v & !0x1F) ^ 0x0400

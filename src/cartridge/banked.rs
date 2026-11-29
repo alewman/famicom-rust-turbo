@@ -60,6 +60,24 @@ impl ChrView {
         })
     }
 
+    /// Whether the nametables are CIRAM (`ciram_a10` is Some for every address).
+    #[inline(always)]
+    pub fn ciram_nametables(&self) -> bool {
+        !self.four_screen
+    }
+
+    /// A background tile's two pattern bytes, at `address` (bit 3 clear) and
+    /// `address | 8`, as two `ppu_read`s give them: the same 1 KiB window.
+    #[inline(always)]
+    pub fn pattern_pair(&self, address: u16) -> (u8, u8) {
+        let a = address as usize;
+        debug_assert!(a < 0x2000 && a & 8 == 0);
+        let i = self.chr_offsets[a >> 10] + (a & 0x3FF);
+        assert!(i + 8 < self.chr_len);
+        // SAFETY: in bounds (just checked); see the type's note.
+        unsafe { (*self.chr.add(i), *self.chr.add(i + 8)) }
+    }
+
     /// `base_ppu_read` (bounds-checked, so a wrong offset can only panic).
     #[inline(always)]
     pub fn ppu_read(&self, address: u16) -> Option<u8> {
