@@ -305,6 +305,9 @@ def main() -> int:
         run(["git", "worktree", "add", "--detach", str(work), head])
     target = ROOT / "external/faults-target"
 
+    # The table's case names, in order (comments and blank lines skipped).
+    names = [line.split("\t")[0] for line in Path(args.cases).read_text(encoding="utf-8").splitlines()
+             if line.strip() and not line.startswith("#")]
     results = []
     for fault in FAULTS:
         name, file, text, replacement, expected = fault[:5]
@@ -333,12 +336,15 @@ def main() -> int:
         gate = run([str(lockstep), "--cases", args.cases, "--oracle", str(oracle),
                     "--trace", str(target / f"release/famicom-trace{EXE}"),
                     "--observable", "--jobs", str(args.jobs)], env=env)
-        # One line per case (a difference continues on an indented line), then the total.
-        cases = [l for l in gate.stdout.strip().splitlines()[:-1] if not l.startswith(" ")]
-        differing = [l for l in cases if "observably identical" not in l]
+        # Counted by case name (a faulted run's crash prints unindented lines too):
+        # a case is identical when its own line says so.
+        identical = {l.split(": ")[0] for l in gate.stdout.splitlines()
+                     if l.endswith(")") and ": observably identical" in l}
+        cases = names
+        differing = [n for n in names if n not in identical]
         outcome = "caught" if gate.returncode != 0 else "passes"
         verdict = "ok" if outcome == expected else "WRONG"
-        first = differing[0].split(": ")[0] if differing else "-"
+        first = differing[0] if differing else "-"
         results.append((name, expected, outcome, len(differing), first, verdict))
         note = ""
         if expected == "passes":
