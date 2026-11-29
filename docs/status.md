@@ -347,6 +347,31 @@ cases differ" because it counts lines; 21 of the faulted traces crashed with gli
 43 differ, 21 crash (the fault lets both threads run the APU at once), 18 identical. Lists:
 `s78-default/new-faults-cases.log`, raw output `s78-default/*.raw.log`.
 
+**MMC3 catch-up on the Linux machine (2026-11-28, turbo `4f092a8`, on 6502-rust-fast
+`c89a11a` by git; the oracle famicom-rust-fast `be989fb` on 6502-rust; `--jobs 4`).**
+References, caches and commands as before (`external/observable/mmc3-*`).
+
+| Gate | Default build | Worker on |
+| --- | --- | --- |
+| The 13 tables and `cases-turbo.tsv`, `--observable` | 1,136 of 1,136 | 1,136 of 1,136 |
+| Rung 5's passive boards' dumps | 29 of 29 | 29 of 29 |
+| Rung 5's MMC3-family dumps (`external/cases-mmc3-rung5.tsv`, 136) | 136 of 136 | 136 of 136, three runs |
+| of them `Mmc3Board`, deferrable (mapper 4 but submappers 1 and 3: 4.0, 4.2, 4.4, 4.5, 4.6) | 8 of 8 | 8 of 8, three runs |
+| of them the rest (4.1 MMC6, 4.3 MC-ACC, and 37, 45, 47, 48, 52, 64, 74, 114-116, 118, 119, 121, 123, 134, 158, 165, 176, 187, 189, 191, 192, 194-199, 205, 208, 215, 219, 238, 245, 249, 250, 254, 258, 260, 262, 263, 268, 292, 313, 334, 399, 406, 412, 422, 451, 512, 513, 516, 523, 534, 540, 555, 594, 12, 14) | 128 of 128 | 128 of 128, three runs |
+| The 12 MMC3 IRQ tests of `cases-turbo.tsv` (mapper 4, deferrable) | 12 of 12 | 12 of 12, three runs |
+| The APU-heavy 62; rung 5's DMC-using 53 | 62 of 62; 53 of 53 | 62 of 62; 53 of 53 |
+| `scripts/turbo-gate.sh`; `scripts/turbo-states.sh` | 82 of 82; 73 of 73 and Super Tilt Bro 1 of 1 | |
+| `scripts/turbo_seeded_faults.py`, run whole | 29 of 29 as expected, no refusal | |
+
+"MMC3 family" is every mapper whose cartridge holds the MMC3 core (`Mmc3` or `Mmc3Board`), as
+the cartridge sources build them; 44 and 49 are not in rung 5's table. The script's counts
+now agree with a count by case name: `thread-apu-unfinished` 77 of 82 (20 of the 77
+crashed: the fault lets both threads run the APU), `internal-status-bit` 0 of 82. The new
+faults: `mmc3-irq-unbounded` and `mmc3-irq-unbounded-threads` caught by 2 each,
+`mmc3_test_2/4-scanline_timing` and `mmc3_irq_tests/4.Scanline_timing`. With the MMC3
+cases now on catch-up, the scheduler's faults are caught more widely (`catchup-due-late`,
+`thread-join-no-wait`, `thread-publish-ahead` 79 of 82, from 67).
+
 **ThreadSanitizer, on the gaming PC's WSL (2026-11-28, turbo `8174749`).** `famicom-bench`
 built with `RUSTFLAGS=-Zsanitizer=thread`, `-Zbuild-std`, nightly, `--features threads`,
 run with `FAMICOM_TURBO_THREADS=1` (the `ppu` thread seen running, 2.1 s of CPU in a 3,000-frame
