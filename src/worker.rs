@@ -54,6 +54,8 @@ struct Shared {
     /// running the PPU, over its whole life.
     #[cfg(feature = "wait-stats")]
     busy_us: AtomicU32,
+    #[cfg(feature = "wait-stats")]
+    visible_dots: AtomicU32,
 }
 
 /// (Feature `wait-stats`, measuring only.) Where the time of threaded runs went.
@@ -68,6 +70,9 @@ pub struct WaitStats {
     pub joins: u64,
     /// Microseconds the worker spent running the PPU.
     pub worker_busy_us: u64,
+    /// Dots of visible lines (0-239) the worker ran; the rest of them the CPU
+    /// thread ran itself (after joins, at events).
+    pub worker_visible_dots: u64,
     /// By the board's join site (board.rs `ppu_join`'s argument): microseconds
     /// waited, and joins that waited.
     pub site_wait_us: [u64; SITES],
@@ -176,6 +181,8 @@ impl PpuWorker {
             apu_claimed: AtomicU32::new(0),
             #[cfg(feature = "wait-stats")]
             busy_us: AtomicU32::new(0),
+            #[cfg(feature = "wait-stats")]
+            visible_dots: AtomicU32::new(0),
         });
         if !horizon::spawn(shared.clone(), core) {
             return None;
@@ -207,6 +214,8 @@ impl PpuWorker {
             apu_claimed: AtomicU32::new(0),
             #[cfg(feature = "wait-stats")]
             busy_us: AtomicU32::new(0),
+            #[cfg(feature = "wait-stats")]
+            visible_dots: AtomicU32::new(0),
         });
         let worker = shared.clone();
         let handle = std::thread::Builder::new()
@@ -279,7 +288,7 @@ impl PpuWorker {
                 let start = std::time::Instant::now();
                 while self.shared.done.load(Ordering::Acquire) < target {
                     if let Some(apu) = apu.as_deref_mut() {
-                        if self.help_apu(apu) {
+                        if self.help_apu(apu) || self.help_filter(apu) {
                             continue;
                         }
                     }
@@ -297,12 +306,21 @@ impl PpuWorker {
         #[cfg(not(feature = "wait-stats"))]
         while self.shared.done.load(Ordering::Acquire) < target {
             if let Some(apu) = apu.as_deref_mut() {
-                if self.help_apu(apu) {
+                if self.help_apu(apu) || self.help_filter(apu) {
                     continue;
                 }
             }
             std::hint::spin_loop();
         }
+    }
+
+    /// While the CPU thread waits for the PPU, with the APU this side's (every
+    /// clock handed over done: only this thread hands more, and it is here): a
+    /// few of the outputs the host's next `take_samples` will return, computed
+    /// now (`Apu::filter_ahead`). True if it computed any.
+    #[inline(always)]
+    fn help_filter(&self, apu: &mut Apu) -> bool {
+        self.shared.apu_done.load(Ordering::Acquire) >= self.apu_published && apu.filter_ahead(2)
     }
 
     /// While the CPU thread waits for the PPU: the quiet clocks handed over that
@@ -387,6 +405,7 @@ impl PpuWorker {
     pub fn stats(&self) -> WaitStats {
         let mut stats = self.stats.get();
         stats.worker_busy_us = self.shared.busy_us.load(Ordering::Acquire) as u64;
+        stats.worker_visible_dots = self.shared.visible_dots.load(Ordering::Acquire) as u64;
         stats
     }
 
@@ -447,10 +466,15 @@ fn run(shared: Arc<Shared>) {
                     // the PPU between its publish and its join, and the target is
                     // before every time the CPU thread must handle itself.
                     #[cfg(feature = "wait-stats")]
-                    let start = std::time::Instant::now();
+                    let (start, before) =
+                        (std::time::Instant::now(), visible_position(unsafe { &*ppu }));
                     unsafe { (*ppu).run_to(base + target as i64) };
                     #[cfg(feature = "wait-stats")]
                     {
+                        let after = visible_position(unsafe { &*ppu });
+                        shared
+                            .visible_dots
+                            .fetch_add((after - before) as u32, Ordering::Relaxed);
                         busy_ns += start.elapsed().as_nanos() as u64;
                         shared
                             .busy_us
@@ -506,3 +530,18 @@ fn run(shared: Arc<Shared>) {
 /// between two run calls (a frame's picture and samples taken), so waking it is
 /// not on every frame's path.
 const IDLE_SPIN: std::time::Duration = std::time::Duration::from_millis(2);
+
+/// (Feature `wait-stats`, measuring only.) Visible-line dots since power, as of
+/// the PPU's position.
+#[cfg(feature = "wait-stats")]
+pub fn visible_position(ppu: &Ppu) -> u64 {
+    const VISIBLE: u64 = 240 * 341;
+    let here = if (0..240).contains(&ppu.line) {
+        ppu.line as u64 * 341 + ppu.dot as u64
+    } else if ppu.line >= 240 {
+        VISIBLE
+    } else {
+        0
+    };
+    ppu.frame * VISIBLE + here
+}

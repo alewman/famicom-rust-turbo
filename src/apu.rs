@@ -810,6 +810,11 @@ pub struct Apu {
     /// never change, so a run found once stays true; empty until found).
     #[serde(skip)]
     quiet: (bool, u32, u32),
+    /// (Turbo.) The first outputs `take_samples` will return, computed ahead
+    /// (`filter_ahead`) from `history` and `samples` as they stand; neither is
+    /// changed, so a save state does not see it (and one loaded starts empty).
+    #[serde(skip)]
+    filtered: Vec<f64>,
 }
 
 impl Apu {
@@ -864,6 +869,7 @@ impl Apu {
             samples: Vec::new(),
             history: vec![0.0; TAPS - 1],
             quiet: (false, 0, 0),
+            filtered: Vec::new(),
         };
         apu.set_sample_rate(sample_rate);
         apu
@@ -888,6 +894,7 @@ impl Apu {
         };
         taps.reverse();
         self.taps = taps;
+        self.filtered.clear();
     }
 
     pub fn set_cpu_rate(&mut self, cpu_hz: f64) {
@@ -1279,8 +1286,9 @@ impl Apu {
         let mut window = std::mem::take(&mut self.history);
         window.extend_from_slice(&boxed[..keep]);
         let span = self.taps.len();
-        let mut out = Vec::new();
-        let mut end = span - 1 + OVERSAMPLE;
+        // Turbo: the outputs filter_ahead computed, then the rest as before.
+        let mut out = std::mem::take(&mut self.filtered);
+        let mut end = span - 1 + OVERSAMPLE * (out.len() + 1);
         while end <= window.len() {
             let mut total = 0.0;
             for (tap, x) in self.taps.iter().zip(&window[end - span..end]) {
@@ -1291,6 +1299,42 @@ impl Apu {
         }
         self.history = window[window.len() - (span - 1)..].to_vec();
         out
+    }
+
+    /// (Turbo.) Up to `max` more of the outputs the next `take_samples` will
+    /// return, computed now, from the samples so far: each output only reads
+    /// `history` and `samples` (output k, of the window `history` then
+    /// `samples`, the taps over its `span` values ending at `span - 1 +
+    /// OVERSAMPLE * (k + 1)`), the same products summed in the same order.
+    /// True if it computed any.
+    pub fn filter_ahead(&mut self, max: usize) -> bool {
+        let span = self.taps.len();
+        let h = self.history.len();
+        let complete = self.samples.len() - self.samples.len() % OVERSAMPLE;
+        let mut did = false;
+        for _ in 0..max {
+            let end = span - 1 + OVERSAMPLE * (self.filtered.len() + 1);
+            if end > h + complete {
+                break;
+            }
+            let start = end - span;
+            // The taps that fall on history, then those on samples (end > h).
+            let split = h.saturating_sub(start).min(span);
+            let from = start.min(h);
+            let mut total = 0.0;
+            for (tap, x) in self.taps[..split].iter().zip(&self.history[from..from + split]) {
+                total += tap * x;
+            }
+            for (tap, x) in self.taps[split..]
+                .iter()
+                .zip(&self.samples[start + split - h..end - h])
+            {
+                total += tap * x;
+            }
+            self.filtered.push(total);
+            did = true;
+        }
+        did
     }
 
     // -- the DMC's DMA -----------------------------------------------------
@@ -1470,6 +1514,31 @@ impl AnalogueStage {
 #[cfg(test)]
 mod taps_table_tests {
     use super::*;
+
+    /// (Turbo.) Outputs computed ahead in pieces, as samples arrive, are the
+    /// ones `take_samples` computes alone, bit for bit, and leave the same history.
+    #[test]
+    fn filter_ahead_is_take_samples() {
+        let new = || Apu::new(true, 44_100, ApuTables::Ntsc, false, false);
+        let (mut plain, mut ahead) = (new(), new());
+        let mut x = 0x1234_5678u32;
+        for take in 0..6 {
+            for _ in 0..(2_000 + take * 37) {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let sample = (x >> 8) as f64 / (1u32 << 24) as f64 - 0.5;
+                plain.samples.push(sample);
+                ahead.samples.push(sample);
+                if x % 7 == 0 {
+                    ahead.filter_ahead(3);
+                }
+            }
+            let a: Vec<u64> = plain.take_samples().iter().map(|v| v.to_bits()).collect();
+            let b: Vec<u64> = ahead.take_samples().iter().map(|v| v.to_bits()).collect();
+            assert_eq!(a, b);
+            assert_eq!(plain.history, ahead.history);
+            assert_eq!(plain.samples, ahead.samples);
+        }
+    }
 
     /// The table is what `lowpass_taps` computes where the libm agrees with
     /// the reference's (glibc; Windows' too). Where it does not, this fails,

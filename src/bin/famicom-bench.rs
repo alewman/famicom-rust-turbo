@@ -99,6 +99,11 @@ fn main() {
                 stats.joins,
                 ms(stats.worker_busy_us)
             );
+            let visible = (frames * 240 * 341) as f64;
+            println!(
+                "    visible-line dots: the worker ran {:.1}%, the CPU thread the rest",
+                100.0 * stats.worker_visible_dots as f64 / visible
+            );
             let (n, cpu, busy) = system.cpu.bus.to_vblank;
             if n != 0 {
                 println!(

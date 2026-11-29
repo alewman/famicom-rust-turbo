@@ -327,6 +327,16 @@ FAULTS = [
         "caught",
         "threads",
     ),
+    # Step 13 (threads): the output filter's work done ahead in the CPU thread's
+    # waits reading the history a sample early.
+    (
+        "filter-ahead-history-threads",
+        "src/apu.rs",
+        "            let from = start.min(h);",
+        "            let from = start.min(h).saturating_sub(1);",
+        "caught",
+        "threads",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",
