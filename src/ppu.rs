@@ -562,34 +562,75 @@ impl Ppu {
     /// arise is sprite overflow, which `evaluate` schedules). The pixels are
     /// drawn directly and `set_pixel`'s records of the last two are written once
     /// at the end, as `fill_backdrop` does.
+    ///
+    /// Turbo (step 4, the PPU's batching): in two passes. Sprite evaluation and the
+    /// background and pixels touch disjoint state: evaluation has OAM, secondary
+    /// OAM, the OAM address and bus, its own counters and the overflow event it
+    /// schedules; the other has the background latches, shifters, `v`, the PPU bus
+    /// and the picture. They share only `status`, where each just sets its own bit
+    /// (overflow, sprite 0), and the `oam2_frozen` clears at dots 63 and 255, kept in
+    /// evaluation's order. So evaluation runs over the whole span first, then the
+    /// pixels, a tile (8 dots) at a time where a whole one is inside: its 8 pixels
+    /// from the shifters, then its four fetches. The fetches only write the latches,
+    /// which reach the shifters at the next tile's reload; `at_latch`, which every
+    /// shift reads, is written by the tile's last fetch after its last shift.
     fn pixel_span(&mut self, line: i32, first: i32, last: i32) {
         let ticks = self.dot_ticks;
+        let start = self.time;
+        // The time of `dot`'s work.
+        let at = |dot: i32| start + (dot - first + 1) as i64 * ticks;
+        if self.mask & 0x18 != 0 {
+            self.evaluate_span(line, first, last, start);
+        } else if (first..=last).contains(&63) || (first..=last).contains(&255) {
+            self.oam2_frozen = false;
+        }
         let base = line as usize * WIDTH;
         let emphasis = ((self.mask & 0xE0) as u16) << 1;
         let grey: u16 = if self.mask & 0x01 != 0 { 0x30 } else { 0xFF };
-        let evaluating = self.mask & 0x18 != 0;
+        #[cfg(feature = "ablation")]
+        let skip = crate::ablation::SKIP_PIXELS.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(feature = "ablation"))]
+        let skip = false;
         let (mut before, mut newest) = (
             (self.last_pixel, self.last_value, self.last_pixel_time),
             (self.last_pixel, self.last_value, self.last_pixel_time),
         );
-        for dot in first..=last {
-            self.time += ticks;
-            while let Some(&(due, event)) = self.events.first() {
-                if due > self.time {
-                    break;
+        let mut dot = first;
+        while dot <= last {
+            // A whole tile: its first dot is a reload (phase 0, dot 9 on).
+            if (dot - 1) & 7 == 0 && dot >= 9 && dot + 7 <= last && !self.watch && !skip {
+                let x0 = (dot - 2) as usize;
+                let values = self.tile_pixels(x0);
+                let row = &mut self.picture[base + x0..base + x0 + 8];
+                for (out, &value) in row.iter_mut().zip(values.iter()) {
+                    *out = (value as u16 & grey) | emphasis;
                 }
-                self.events.remove(0);
-                self.apply(event);
+                before = ((base + x0 + 6) as i64, values[6], at(dot + 6));
+                newest = ((base + x0 + 7) as i64, values[7], at(dot + 7));
+                let v = self.v;
+                self.time = at(dot + 1);
+                self.nt_latch = self.fetch(0x2000 | (v & 0x0FFF));
+                self.time = at(dot + 3);
+                self.at_byte = self.fetch(Self::attribute_address(v));
+                let pattern = self.bg_pattern(v);
+                self.time = at(dot + 5);
+                self.lo_latch = self.fetch(pattern);
+                self.time = at(dot + 7);
+                self.hi_latch = self.fetch(pattern | 8);
+                self.at_latch = (self.at_byte >> (((v >> 4) & 4) | (v & 2))) & 3;
+                self.v = if v & 0x1F == 31 {
+                    (v & !0x1F) ^ 0x0400
+                } else {
+                    v + 1
+                };
+                if dot + 7 == WIDTH as i32 {
+                    self.increment_y();
+                }
+                dot += 8;
+                continue;
             }
-            self.dot = dot;
-            if evaluating {
-                self.evaluate(line, dot);
-            }
+            self.time = at(dot);
             let x = (dot - 2) as usize;
-            #[cfg(feature = "ablation")]
-            let skip = crate::ablation::SKIP_PIXELS.load(std::sync::atomic::Ordering::Relaxed);
-            #[cfg(not(feature = "ablation"))]
-            let skip = false;
             let value = if skip { 0 } else { self.pixel_value(x) };
             if !skip {
                 self.picture[base + x] = (value as u16 & grey) | emphasis;
@@ -597,16 +638,114 @@ impl Ppu {
             before = newest;
             newest = ((base + x) as i64, value, self.time);
             self.shift();
-            if dot == 63 || dot == 255 {
-                self.oam2_frozen = false;
-            }
             self.background_fetch(dot);
             if dot == WIDTH as i32 {
                 self.increment_y();
             }
+            dot += 1;
         }
+        self.time = at(last);
+        self.dot = last;
         (self.prev_pixel, self.prev_value, self.prev_pixel_time) = before;
         (self.last_pixel, self.last_value, self.last_pixel_time) = newest;
+    }
+
+    /// Turbo (step 4): a whole tile's 8 pixels in `pixel_span` (pixels `x0..x0 + 8`,
+    /// dots `x0 + 2..` with the first a reload), as `pixel_value` then `shift`, and
+    /// after the first `reload`, would give them, sprite 0's hit noted; the
+    /// shifters left as those 8 dots leave them.
+    ///
+    /// Each shifter S: the first dot shifts it once, and the reload replaces the low
+    /// byte with the latch L, so R = ((S << 1) & 0xFF00) | L, and the next 7 dots
+    /// shift R. Pixel p reads bit 15 - x of the shifter after p shifts: for p = 0
+    /// that is S's bit 15 - x; for p >= 1, R's bit 16 - x - p (the bits shifted in
+    /// at the bottom never reach bit 15 - x within 7 shifts). In
+    /// W = ((S << 1) & 0x1FF00) | L, both are bit 16 - x - p: the 8 pixels are W's
+    /// bits 16 - x down to 9 - x.
+    #[inline(always)]
+    fn tile_pixels(&mut self, x0: usize) -> [u8; 8] {
+        let at = self.at_latch;
+        let fill = |set: bool| if set { 0xFFu32 } else { 0 };
+        let w = |s: u16, low: u32| (((s as u32) << 1) & 0x1FF00) | low;
+        let shift = 9 - self.x as u32;
+        let lo = (w(self.bg_lo, self.lo_latch as u32) >> shift) & 0xFF;
+        let hi = (w(self.bg_hi, self.hi_latch as u32) >> shift) & 0xFF;
+        let alo = (w(self.at_lo, fill(at & 1 != 0)) >> shift) & 0xFF;
+        let ahi = (w(self.at_hi, fill(at & 2 != 0)) >> shift) & 0xFF;
+        // The shifters after the 8 dots: R shifted 7 more times, 1s shifted into
+        // bg_hi, the attribute's bits into at_lo and at_hi.
+        let r = |s: u16, low: u32| (((s as u32) << 1) & 0xFF00) | low;
+        self.bg_lo = (r(self.bg_lo, self.lo_latch as u32) << 7) as u16;
+        self.bg_hi = ((r(self.bg_hi, self.hi_latch as u32) << 7) | 0x7F) as u16;
+        self.at_lo = ((r(self.at_lo, fill(at & 1 != 0)) << 7) | (fill(at & 1 != 0) & 0x7F)) as u16;
+        self.at_hi = ((r(self.at_hi, fill(at & 2 != 0)) << 7) | (fill(at & 2 != 0) & 0x7F)) as u16;
+        let mux = self.mux;
+        let mut values = [0u8; 8];
+        let sprites = &self.sprite_line[x0..x0 + 8];
+        let no_sprites = sprites.iter().all(|&s| s == 0);
+        for p in 0..8 {
+            let x = x0 + p;
+            let bit = 7 - p as u32;
+            let mut bg: u8 = 0;
+            if mux & 0x08 != 0 && (x >= 8 || mux & 0x02 != 0) {
+                bg = ((((hi >> bit) & 1) << 1) | ((lo >> bit) & 1)) as u8;
+                if bg != 0 {
+                    bg |= ((((ahi >> bit) & 1) << 3) | (((alo >> bit) & 1) << 2)) as u8;
+                }
+            }
+            let mut index = bg;
+            if !no_sprites {
+                let sprite = sprites[p];
+                if sprite != 0 && mux & 0x10 != 0 && (x >= 8 || mux & 0x04 != 0) {
+                    if bg != 0 && sprite & IS_SPRITE0 != 0 && x != 255 {
+                        self.status |= SPRITE0;
+                    }
+                    if !(bg != 0 && sprite & BEHIND != 0) {
+                        index = sprite & 0x1F;
+                    }
+                }
+            }
+            values[p] = self.palette[index as usize];
+        }
+        values
+    }
+
+    /// Turbo (step 4): sprite evaluation's part of dots `first..=last` of a pixel
+    /// span (see `pixel_span`), with the `oam2_frozen` clears at dots 63 and 255
+    /// in its order. Dots up to 64 only clear secondary OAM (`evaluate`'s first
+    /// arm), done at once. No delayed effect is due inside the span when it starts
+    /// (`run_to`), so the only ones applied here are the overflows evaluation
+    /// schedules itself, on their dots, as `step` does. Leaves `time` at `start`.
+    fn evaluate_span(&mut self, line: i32, first: i32, last: i32, start: i64) {
+        let ticks = self.dot_ticks;
+        let clear_end = last.min(64);
+        if first <= clear_end {
+            self.oam_bus = 0xFF;
+            // Even dots 2k clear secondary OAM byte k - 1.
+            let from = ((first + 1) >> 1) - 1;
+            let to = (clear_end >> 1) - 1;
+            if from <= to {
+                self.oam2[from as usize..=to as usize].fill(0xFF);
+            }
+            if (first..=clear_end).contains(&63) {
+                self.oam2_frozen = false;
+            }
+        }
+        for dot in first.max(65)..=last {
+            self.time = start + (dot - first + 1) as i64 * ticks;
+            while let Some(&(due, event)) = self.events.first() {
+                if due > self.time {
+                    break;
+                }
+                self.events.remove(0);
+                self.apply(event);
+            }
+            self.evaluate(line, dot);
+            if dot == 255 {
+                self.oam2_frozen = false;
+            }
+        }
+        self.time = start;
     }
 
     /// The rest of `_step` once the dot and line are known.
