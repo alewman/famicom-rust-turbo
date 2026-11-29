@@ -268,6 +268,30 @@ faults `plain-ignores-due` (66 of 81), `plain-no-phase` (28), `apu-skip-past-tri
 (3), `apu-skip-parity` (3) and `tile-plain-transparent` (2) caught; `plain-ignores-dmc`
 was an equivalent mutant (no quiet window while the DMC is active) and was replaced.
 
+**Steps 5 and 6 on the Linux machine (2026-11-28, turbo `7796952`, `--jobs 4`).**
+References, caches and commands as before (`external/observable/s56-*`); no new case, so no
+new reference trace.
+
+| Gate | Default build | Worker on |
+| --- | --- | --- |
+| The 13 tables and `cases-turbo.tsv`, `--observable` | 1,135 of 1,135 | 1,135 of 1,135 |
+| Rung 5's passive boards' dumps | 29 of 29 | 29 of 29 |
+| The APU-heavy test ROMs (`dmc_dma_during_read4` 5, `sprdma_and_dmc_dma` 2, `cpu_interrupts_v2` 5, `apu_test` 8, `apu_reset` 6, `blargg_apu_2005.07.30` 11, `apu_mixer` 5, `dmc_tests` 4, `pal_apu_tests` 16) | 62 of 62 | 62 of 62 |
+| Rung 5's DMC-using dumps (`apu-default/dmc-carts.txt`) | 53 of 53 | 53 of 53 |
+| `scripts/turbo-gate.sh`; `scripts/turbo-states.sh` | 81 of 81; 72 of 72 and Super Tilt Bro 1 of 1 | |
+| `scripts/turbo_seeded_faults.py`, run whole | 25 of 25 as expected (24 caught, the internal change passes) | |
+| `NO_APU_SKIP`, `NO_TILE_PLAIN` each on (`--features ablation`, set at the top of a scratch `famicom-trace`), `cases-turbo.tsv` against the oracle | 81 of 81 each | |
+
+Every fault's text occurs exactly once in this tree, and the script ran all 25 without a
+refusal. The new faults and every case that catches each (the first difference):
+`plain-ignores-due` 66 (`bus`, with the CPU's registers); `plain-no-phase` 28 (`bus` and
+`cyc`, the sprite-hit and overflow tests, `nmi_sync`, `scanline`, the demos);
+`apu-skip-past-triangle` 3 and `apu-skip-parity` 3, the same three demos (TANESPOT,
+quantum_disco_brothers, deadline_console_invitro), `snd` only; `tile-plain-transparent` 2
+(TANESPOT slice 1,185, `test_ppu_read_buffer` slice 46), `pic` only. **Thin spot:** no test
+ROM catches either closed-form APU fault; only three demos' sound does. Lists:
+`s56-default/new-faults-cases.log`.
+
 **ThreadSanitizer, on the gaming PC's WSL (2026-11-28, turbo `8174749`).** `famicom-bench`
 built with `RUSTFLAGS=-Zsanitizer=thread`, `-Zbuild-std`, nightly, `--features threads`,
 run with `FAMICOM_TURBO_THREADS=1` (the `ppu` thread seen running, 2.1 s of CPU in a 3,000-frame
