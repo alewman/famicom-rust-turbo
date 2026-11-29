@@ -305,6 +305,23 @@ quantum_disco_brothers, deadline_console_invitro), `snd` only; `tile-plain-trans
 ROM catches either closed-form APU fault; only three demos' sound does. Lists:
 `s56-default/new-faults-cases.log`.
 
+**Games from the user's library on the New 3DS (2026-11-28).** 600 frames each with
+the bench's start-mash input; each check equals the desktop build's on the same file,
+and each game is observably identical to famicom-rust-fast over those 600 frames on the
+desktop (famicom-lockstep --observable, one thread and threaded):
+
+| Build | Super Mario Bros. (NROM), one thread / threaded | Super Mario Bros. 3 (MMC3), one thread |
+| --- | ---: | ---: |
+| `5b29353` | 35.34 / 53.43 (0.889x) | 10.16 (0.169x, per-dot) |
+| `5b29353` on 6502-rust-fast | 35.52 / 54.03 | 10.32 |
+| `8173c5c`, MMC3 catch-up | 35.27 / 53.32 | **18.22 (0.303x)** |
+
+Checks: SMB 0A45E4E8, SMB3 D2A60AA9, every run. 6502-rust-fast's A/B (same turbo
+commit, same device): +0.5% to +1.6% on every row, so the core is a small share of
+the CPU thread and the board's bus code the larger one (as the Linux machine's x86
+profile said); turbo pins it from `b9821fe`. MMC3 has no worker yet (its fetches touch
+the cartridge's A12 state) and no tile path (the cartridge must see each A12 change).
+
 **ThreadSanitizer, on the gaming PC's WSL (2026-11-28, turbo `8174749`).** `famicom-bench`
 built with `RUSTFLAGS=-Zsanitizer=thread`, `-Zbuild-std`, nightly, `--features threads`,
 run with `FAMICOM_TURBO_THREADS=1` (the `ppu` thread seen running, 2.1 s of CPU in a 3,000-frame
