@@ -216,6 +216,36 @@ to 1,555 and 1,575 to 2,180. The same checks. Gate 81 of 81 (with the new
 of 81), `tile-pattern-swap` (8), `eval-done-unstepped` (1, the probe) and
 `sprite0-right-edge` (2, now through the shared `sprite_mix`) caught.
 
+**The PPU's batching on the Linux machine (2026-11-28, turbo `ece3e8c`, `--jobs 4`, load
+7-30).** References, caches and commands as before (`external/observable/ppub-*`). The new
+probe's reference trace (`turbo-probes/turbo-oam-read-late`) was made by famicom-python
+`b5dbd2f` through `scripts/lockstep.py --reference-cache external/refcache-turbo`: 1 of 1
+identical on the full trace.
+
+| Gate | Count |
+| --- | --- |
+| Default build, the 13 tables and `cases-turbo.tsv`, `--observable` | 1,135 of 1,135 (turbo 81, rung 5 581); the passive boards' dumps 29 of 29 |
+| Worker on (`--features threads`, `FAMICOM_TURBO_THREADS=1`), the same | 1,135 of 1,135; passive 29 of 29 |
+| `scripts/turbo-gate.sh`; `scripts/turbo-states.sh` | 81 of 81; 72 of 72 (the new probe's ROM among them) and Super Tilt Bro 1 of 1 |
+| `scripts/turbo_seeded_faults.py` | 20 of 20 as expected, two of them by hand (below) |
+
+The script, run whole, stopped at `thread-join-no-wait`: "the text to change occurs 2 times
+in src/worker.rs" (`a57d6e4` copied the join loop into the `wait-stats` path). Run alone
+(`--only`), `thread-dma-unjoined` is refused too: "the text to change occurs 0 times in
+src/board.rs" (its `self.ppu_join();` is now `self.ppu_join(7);`). Both were applied by hand
+(the threads build's own loop under `#[cfg(not(feature = "wait-stats"))]`; the OAM DMA's
+`self.ppu_join(7);` removed) and judged the same way, worker on: caught by 66 and by 9 of
+81. The rest ran through the script, one each with `--only`. The step's own:
+`tile-attr-next` 2 (`test_ppu_read_buffer`, `240pee`); `tile-pattern-swap` 8
+(`deadline_console_invitro`, `TANESPOT`, `quantum_disco_brothers`, `test_ppu_read_buffer`,
+`mmc1_a12`, `240pee`, `PCM.demo.wgraphics`, `turbo-cnrom-split`); `eval-done-unstepped` 1,
+`turbo-oam-read-late` only (its `bus` differs on slice 2). Each first difference is in `pic`,
+except `eval-done-unstepped`'s, in `bus`.
+
+`wait-stats` (desktop, Super Tilt Bro, 3,000 frames, worker on): 2,085 ms, 1,438.5 frames/s,
+check E829E67D; the CPU thread waited 632 ms in 70,973 of 1,121,161 joins (event due 578 ms
+in 5,811, cartridge write 53 ms in 11,549, every other site 0 ms), the worker busy 1,506 ms.
+
 **ThreadSanitizer, on the gaming PC's WSL (2026-11-28, turbo `8174749`).** `famicom-bench`
 built with `RUSTFLAGS=-Zsanitizer=thread`, `-Zbuild-std`, nightly, `--features threads`,
 run with `FAMICOM_TURBO_THREADS=1` (the `ppu` thread seen running, 2.1 s of CPU in a 3,000-frame
