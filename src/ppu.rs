@@ -705,7 +705,7 @@ impl Ppu {
         let mux = self.mux;
         let mut values = [0u8; 8];
         let no_sprites = self.sprite_line[x0..x0 + 8].iter().all(|&s| s == 0);
-        for p in 0..8 {
+        for (p, out) in values.iter_mut().enumerate() {
             let x = x0 + p;
             let bit = 7 - p as u32;
             let mut bg: u8 = 0;
@@ -720,7 +720,7 @@ impl Ppu {
             } else {
                 self.sprite_mix(x, bg, self.sprite_line[x])
             };
-            values[p] = self.palette[index as usize];
+            *out = self.palette[index as usize];
         }
         values
     }
