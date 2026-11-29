@@ -1125,9 +1125,7 @@ impl Apu {
             .min(self.dmc.timer) as i64;
         free = free.min(first + 2 * slow - 1);
         if self.box_rate > 0 {
-            // The first clock k with phase + k * box_rate >= cpu_hz (a ceiling
-            // division; signed, as the numerator may be 0).
-            #[allow(clippy::manual_div_ceil)]
+            // The first clock k with phase + k * box_rate >= cpu_hz.
             let due = (self.cpu_hz - self.phase + self.box_rate - 1) / self.box_rate;
             free = free.min(due - 1);
         }
@@ -1141,7 +1139,7 @@ impl Apu {
     fn skip_quiet(&mut self, m: u32) {
         let m64 = m as i64;
         // The slow channels' clocks among the m: on cycles 1, 3, .. if put is true now.
-        let clocked = if self.put { (m + 1) / 2 } else { m / 2 } as i32;
+        let clocked = if self.put { m.div_ceil(2) } else { m / 2 } as i32;
         if m & 1 != 0 {
             self.put = !self.put;
         }
