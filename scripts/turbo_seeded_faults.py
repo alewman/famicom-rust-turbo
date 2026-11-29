@@ -278,6 +278,15 @@ FAULTS = [
     # filter counts a rise only after three M2 falls low (about 9 dots), so no
     # in-tile change of A12 is counted; the rise each line counts comes in the
     # dots after 256, which stay on their own path. Not a fault the gate can see.)
+    # Step 11: the board's copy of a deferrable board's IRQ line not taken again
+    # after a write at $8000-$FFFF (MMC3: an acknowledge or enable not seen).
+    (
+        "cart-irq-copy-stale",
+        "src/board.rs",
+        "            self.refresh_chr_view();\n            if self.cart_due {\n                self.cart_irq_seen = self.ppu.cart.irq();",
+        "            self.refresh_chr_view();\n            if self.cart_due {\n                let _ = self.ppu.cart.irq();",
+        "caught",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",

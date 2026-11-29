@@ -274,6 +274,11 @@ impl Cartridge for Mmc3Board {
         };
         now + (rises - 1) * 2 * m.b.cpu_cycle_ticks
     }
+    // Turbo: its $8000-$FFFF reads are base_cpu_read's lookup (no read hook);
+    // the pages change only on writes, after which the board takes them again.
+    fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
+        Some((&self.m.b.prg, self.m.b.prg_offsets))
+    }
 }
 
 /// Submapper 4.3: MC-ACC, clocked on every eighth fall of A12, unfiltered.

@@ -89,6 +89,11 @@ pub struct Board {
     /// (Turbo.) This run's catch-up is for a `ppu_deferrable` board, not a
     /// passive one: the PPU is also caught up before `irq_quiet_until`.
     cart_due: bool,
+    /// (Turbo.) With `cart_due`: the cartridge's IRQ line as of the last time this
+    /// side ran the PPU or wrote at $8000-$FFFF, the only times it changes (the
+    /// worker never runs to a fetch that could raise it), read instead of
+    /// asking the cartridge every cycle.
+    cart_irq_seen: bool,
     /// (Turbo.) The cartridge may raise IRQ (not `irq_never`); when false the
     /// end of each cycle does not ask it.
     cart_irq: bool,
@@ -252,6 +257,7 @@ impl Board {
             ppu_due: i64::MIN,
             cart_irq,
             cart_due: false,
+            cart_irq_seen: false,
             prg_rom,
             prg_pages,
             prg_direct: false,
@@ -492,6 +498,9 @@ impl Board {
     fn ppu_seen(&mut self) {
         self.ppu_nmi = self.ppu.nmi;
         self.ppu_frame = self.ppu.frame;
+        if self.cart_due {
+            self.cart_irq_seen = self.ppu.cart.irq();
+        }
     }
 
     /// The PPU's frame count as this side last saw it ([`crate::System::run_frames`]).
@@ -539,6 +548,7 @@ impl Board {
         self.ppu.run_to(t);
         self.ppu_seen();
         self.catch_up = false;
+        self.cart_due = false;
         self.ppu_due = i64::MIN;
         self.prg_direct = false;
         self.ppu.chr_view = None;
@@ -745,7 +755,13 @@ impl Board {
         // Fork: the external line tested before the cartridge's (a call);
         // both are reads without effects, so the order changes nothing.
         // Turbo: a board that says irq_never is not asked (its irq() is false).
-        let irq = self.apu_irq || self.external_irq || (self.cart_irq && self.ppu.cart.irq());
+        let cart = self.cart_irq
+            && if self.cart_due {
+                self.cart_irq_seen
+            } else {
+                self.ppu.cart.irq()
+            };
+        let irq = self.apu_irq || self.external_irq || cart;
         if irq != self.irq {
             self.irq = irq;
             if irq {
@@ -892,6 +908,9 @@ impl Board {
         }
         if address >= 0x8000 {
             self.refresh_chr_view();
+            if self.cart_due {
+                self.cart_irq_seen = self.ppu.cart.irq();
+            }
         }
         self.end_cycle(frame);
         if let Some(log) = self.bus_log.as_mut() {
