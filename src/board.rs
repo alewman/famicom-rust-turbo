@@ -120,6 +120,10 @@ pub struct Board {
     /// anything looks at it), and the last cycle time they may be counted for.
     apu_pending: u32,
     apu_quiet_until: i64,
+    /// (Turbo, the CPU's bus.) This run's cycles may take `read_byte`'s plain path:
+    /// catch-up on, and nothing that looks at every cycle (no bus log, no M2
+    /// count, no snooped reads, no expansion audio). Set when a run begins.
+    plain: bool,
 }
 
 impl Board {
@@ -234,6 +238,7 @@ impl Board {
             put: false,
             apu_pending: 0,
             apu_quiet_until: i64::MIN,
+            plain: false,
             machine,
         }
     }
@@ -268,6 +273,11 @@ impl Board {
         self.apu_pending = 0;
         let t = self.t;
         self.apu_reschedule(t);
+        self.plain = self.catch_up
+            && self.bus_log.is_none()
+            && !self.counts_m2
+            && !self.snoop_reads
+            && !self.route_audio;
         #[cfg(feature = "threads")]
         {
             self.threads_on = self.threaded && self.catch_up;
@@ -420,6 +430,7 @@ impl Board {
             }
             self.threads_on = false;
         }
+        self.plain = false;
         self.apu_flush();
         self.apu_quiet_until = i64::MIN;
         let t = self.t;
@@ -582,6 +593,7 @@ impl Board {
     }
 
     /// M2 falls: the cartridge's cycle count, then /IRQ and /NMI as the CPU samples them.
+    #[inline(always)]
     fn end_cycle(&mut self, frame: &mut Frame) {
         if self.counts_m2 {
             let t = self.t;
@@ -610,7 +622,57 @@ impl Board {
 
     // -- the CPU's bus -----------------------------------------------------
 
+    #[inline(always)]
     pub fn read_byte(&mut self, address: u16, frame: &mut Frame) -> u8 {
+        // Turbo (the CPU's bus): the plain cycle, a read of RAM or of the PRG copy
+        // with nothing due. It is what the path below does then: no DMA or abort
+        // (so no stall to note; `dma_stalled` is already false), `begin_cycle`'s
+        // quiet APU clock counted and the phase flipped, no strobe or output enable
+        // pending, `ppu_follow` with the PPU not due (and, threaded, no publish due),
+        // the read, `end_cycle`; the bus log and the disk observer are off (`plain`).
+        let t = self.t + self.cycle_ticks;
+        #[cfg(feature = "threads")]
+        let publish = self.threads_on && t >= self.publish_at;
+        #[cfg(not(feature = "threads"))]
+        let publish = false;
+        #[cfg(feature = "ablation")]
+        let skip = crate::ablation::SKIP_APU.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(feature = "ablation"))]
+        let skip = false;
+        if self.plain
+            && t <= self.apu_quiet_until
+            && t < self.ppu_due
+            && !publish
+            && !skip
+            && !self.apu.dmc_abort
+            && !self.apu.dmc_request
+            && self.oam_dma_page.is_none()
+            && !frame.dma_stalled
+            && self.strobe.is_none()
+            && self.pad_oe < 0
+            && (address < 0x2000 || (address >= 0x8000 && self.prg_direct))
+        {
+            self.opcode_read = false;
+            self.t = t;
+            self.apu_pending += 1;
+            self.put = !self.put;
+            let a = address as usize;
+            let value = if address < 0x2000 {
+                self.ram[a & 0x7FF]
+            } else {
+                self.prg_rom[self.prg_pages[(a >> 13) & 3] + (a & 0x1FFF)]
+            };
+            self.data_bus = value;
+            self.internal_bus = value;
+            self.end_cycle(frame);
+            return value;
+        }
+        self.read_byte_general(address, frame)
+    }
+
+    /// `read_byte` for every cycle that is not plain.
+    #[inline(never)]
+    fn read_byte_general(&mut self, address: u16, frame: &mut Frame) -> u8 {
         let mut stalled = false;
         if self.apu.dmc_abort {
             self.apu.dmc_abort = false;

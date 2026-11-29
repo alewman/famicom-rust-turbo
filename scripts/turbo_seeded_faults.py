@@ -190,6 +190,22 @@ FAULTS = [
         "            self.oam_addr = ((a + 4 * (evens as u32 - 2)) & 0xFF) as u8;",
         "caught",
     ),
+    # The CPU's bus (step 5): the plain read path taken with the PPU due (an NMI
+    # or a vblank seen late), or with a DMC DMA requested (the DMA a cycle late).
+    (
+        "plain-ignores-due",
+        "src/board.rs",
+        "            && t < self.ppu_due\n            && !publish",
+        "            && !publish",
+        "caught",
+    ),
+    (
+        "plain-ignores-dmc",
+        "src/board.rs",
+        "            && !self.apu.dmc_request\n            && self.oam_dma_page.is_none()\n            && !frame.dma_stalled",
+        "            && self.oam_dma_page.is_none()\n            && !frame.dma_stalled",
+        "caught",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",
