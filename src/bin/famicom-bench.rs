@@ -88,5 +88,26 @@ fn main() {
             frames as f64 / seconds,
             check.finalize()
         );
+        #[cfg(feature = "wait-stats")]
+        if let Some(stats) = system.cpu.bus.wait_stats() {
+            let ms = |us: u64| us as f64 / 1000.0;
+            println!(
+                "  wait-stats: run {:.0} ms; the CPU thread waited {:.0} ms in {} of {} joins; the worker busy {:.0} ms",
+                seconds * 1000.0,
+                ms(stats.cpu_wait_us),
+                stats.waits,
+                stats.joins,
+                ms(stats.worker_busy_us)
+            );
+            for (site, name) in famicom_rust::worker::SITE_NAMES.iter().enumerate() {
+                if stats.site_waits[site] != 0 {
+                    println!(
+                        "    {name}: {:.0} ms in {} waits",
+                        ms(stats.site_wait_us[site]),
+                        stats.site_waits[site]
+                    );
+                }
+            }
+        }
     }
 }

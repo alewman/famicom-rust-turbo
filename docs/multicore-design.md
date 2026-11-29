@@ -144,6 +144,44 @@ effect (its target stays before `ppu_due`), so every event (the $2007 bus, NMI c
 the frame count) happens on the CPU thread, joined. The CHR view is retaken only after
 writes at $8000-$FFFF, so PRG RAM writes (frequent) need no join.
 
+## Where the threaded time goes (2026-11-28, feature `wait-stats`)
+
+A measuring feature, `wait-stats` (with `threads`), times the CPU thread's spins in joins,
+labelled by join site, and the time the worker spends running the PPU.
+
+**New 3DS, Super Tilt Bro (PAL), 600 frames, the PPU worker on core 2:** a run of
+22,767 ms. The CPU thread waited 6,746 ms (30%) in 19,039 of 305,506 joins, and the
+worker was busy 15,715 ms (69%). Each side has about 16 s of its own work, so with
+perfect overlap the run would take about 16 s (about 37 frames/s, 0.75x real time). The
+same build ran 18.99 frames/s on one thread and 26.35 threaded. Check 25C63A23, and the
+trace is identical.
+
+**The desktop (WSL), the same proportions, by site, 3,000 frames:**
+
+| Site | Super Tilt Bro | quantum_disco_brothers |
+| --- | ---: | ---: |
+| All waits | 812 ms in 69,570 | 578 ms in 83,464 |
+| A PPU event due (`ppu_follow`: vblank set, pre-render, frame start) | 702 ms in 5,950 | 551 ms in 4,786 |
+| A cartridge write | 105 ms in 12,248 | 0 |
+| PPU register writes, reads, DMA, the controllers | 4 ms | 26 ms |
+
+The publish interval (8 to 128 CPU cycles) changes nothing measurable, so this is not
+lag. The PPU's work is concentrated in the rendered lines, so the worker falls behind
+there. The CPU thread then waits at the next event, about twice a frame: vblank (it needs
+the NMI at its cycle) and the pre-render line.
+
+Predicting the events' outputs on the CPU thread would not remove this wait. It would
+only move it to the next real dependency: the NMI handler's `$2002` read (its sprite-0
+and overflow bits need the frame rendered) or its OAM DMA. So the threaded time is bounded
+by the PPU's work on the rendered lines plus the CPU's work outside them. What pays next:
+
+1. **A lighter PPU on the rendered lines** (single-core and exact: whole-line or tile-wide
+   background and sprite work where no access can land, as `pixel_span` does for the
+   composition). It shortens the worker's backlog at vblank directly. With the PPU's
+   work halved, the run would come close to the CPU thread's own 16 s.
+2. **Then the CPU thread's own work** (the CPU, the bus, the APU): once the PPU is lighter,
+   that is the bound.
+
 ## Soundness: what is left, and the options
 
 At the machine level there is no data race: between a publish and a join the CPU thread

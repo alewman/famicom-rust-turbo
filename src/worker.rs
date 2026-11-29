@@ -39,13 +39,54 @@ struct Shared {
     base: std::sync::Mutex<i64>,
     target: AtomicU32,
     done: AtomicU32,
+    /// (Feature `wait-stats`, measuring only.) Microseconds the worker has spent
+    /// running the PPU, over its whole life.
+    #[cfg(feature = "wait-stats")]
+    busy_us: AtomicU32,
 }
+
+/// (Feature `wait-stats`, measuring only.) Where the time of threaded runs went.
+#[cfg(feature = "wait-stats")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WaitStats {
+    /// Microseconds the CPU thread spun in joins, waiting for the worker.
+    pub cpu_wait_us: u64,
+    /// Joins that had to wait at all.
+    pub waits: u64,
+    /// Joins in all.
+    pub joins: u64,
+    /// Microseconds the worker spent running the PPU.
+    pub worker_busy_us: u64,
+    /// By the board's join site (board.rs `ppu_join`'s argument): microseconds
+    /// waited, and joins that waited.
+    pub site_wait_us: [u64; SITES],
+    pub site_waits: [u64; SITES],
+}
+
+/// (Feature `wait-stats`.) The board's join sites, by its numbering.
+#[cfg(feature = "wait-stats")]
+pub const SITES: usize = 10;
+#[cfg(feature = "wait-stats")]
+pub const SITE_NAMES: [&str; SITES] = [
+    "event due",
+    "pad strobe/oe",
+    "PPU register write",
+    "cartridge write",
+    "PPU register read",
+    "$4016/7 read",
+    "DMA start",
+    "DMA OAM write",
+    "DMA $40xx read",
+    "run end",
+];
 
 pub struct PpuWorker {
     shared: Arc<Shared>,
     handle: Option<JoinHandle<()>>,
     base: i64,
     published: u32,
+    #[cfg(feature = "wait-stats")]
+    stats: std::cell::Cell<WaitStats>,
 }
 
 /// The 3DS: `std::thread` cannot choose a core (it always takes the default, the
@@ -112,6 +153,8 @@ impl PpuWorker {
             base: std::sync::Mutex::new(0),
             target: AtomicU32::new(0),
             done: AtomicU32::new(0),
+            #[cfg(feature = "wait-stats")]
+            busy_us: AtomicU32::new(0),
         });
         if !horizon::spawn(shared.clone(), core) {
             return None;
@@ -121,6 +164,8 @@ impl PpuWorker {
             handle: None,
             base: 0,
             published: 0,
+            #[cfg(feature = "wait-stats")]
+            stats: Default::default(),
         })
     }
 
@@ -132,6 +177,8 @@ impl PpuWorker {
             base: std::sync::Mutex::new(0),
             target: AtomicU32::new(0),
             done: AtomicU32::new(0),
+            #[cfg(feature = "wait-stats")]
+            busy_us: AtomicU32::new(0),
         });
         let worker = shared.clone();
         let handle = std::thread::Builder::new()
@@ -143,6 +190,8 @@ impl PpuWorker {
             handle: Some(handle),
             base: 0,
             published: 0,
+            #[cfg(feature = "wait-stats")]
+            stats: Default::default(),
         }
     }
 
@@ -181,16 +230,43 @@ impl PpuWorker {
     /// Wait until the worker has run the PPU to the last published target; the
     /// caller may then touch the PPU until it publishes again.
     #[inline(always)]
-    pub fn join(&self) {
+    pub fn join(&self, site: usize) {
+        let _ = site;
         let target = self.published;
+        #[cfg(feature = "wait-stats")]
+        {
+            let mut stats = self.stats.get();
+            stats.joins += 1;
+            if self.shared.done.load(Ordering::Acquire) < target {
+                let start = std::time::Instant::now();
+                while self.shared.done.load(Ordering::Acquire) < target {
+                    std::hint::spin_loop();
+                }
+                let us = start.elapsed().as_micros() as u64;
+                stats.waits += 1;
+                stats.cpu_wait_us += us;
+                stats.site_waits[site] += 1;
+                stats.site_wait_us[site] += us;
+            }
+            self.stats.set(stats);
+        }
+        #[cfg(not(feature = "wait-stats"))]
         while self.shared.done.load(Ordering::Acquire) < target {
             std::hint::spin_loop();
         }
     }
 
+    /// (Feature `wait-stats`, measuring only.) The time so far; read joined.
+    #[cfg(feature = "wait-stats")]
+    pub fn stats(&self) -> WaitStats {
+        let mut stats = self.stats.get();
+        stats.worker_busy_us = self.shared.busy_us.load(Ordering::Acquire) as u64;
+        stats
+    }
+
     /// End a run: joined, and the worker idle (parked).
     pub fn stop(&mut self) {
-        self.join();
+        self.join(9);
         self.shared.state.store(IDLE, Ordering::Release);
         self.shared
             .ppu
@@ -215,6 +291,8 @@ impl Drop for PpuWorker {
 }
 
 fn run(shared: Arc<Shared>) {
+    #[cfg(feature = "wait-stats")]
+    let mut busy_ns = 0u64;
     let mut done = 0u32;
     let mut base = 0i64;
     let mut epoch = 0u32;
@@ -234,7 +312,16 @@ fn run(shared: Arc<Shared>) {
                     // SAFETY (see the module's note): the CPU thread does not touch
                     // the PPU between its publish and its join, and the target is
                     // before every time the CPU thread must handle itself.
+                    #[cfg(feature = "wait-stats")]
+                    let start = std::time::Instant::now();
                     unsafe { (*ppu).run_to(base + target as i64) };
+                    #[cfg(feature = "wait-stats")]
+                    {
+                        busy_ns += start.elapsed().as_nanos() as u64;
+                        shared
+                            .busy_us
+                            .store((busy_ns / 1000) as u32, Ordering::Relaxed);
+                    }
                     done = target;
                     shared.done.store(done, Ordering::Release);
                 } else {

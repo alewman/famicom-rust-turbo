@@ -317,6 +317,12 @@ impl Board {
         self.worker.is_some()
     }
 
+    /// (Feature `wait-stats`, measuring only.) Where the threaded runs' time went.
+    #[cfg(feature = "wait-stats")]
+    pub fn wait_stats(&self) -> Option<crate::worker::WaitStats> {
+        self.worker.as_ref().map(|worker| worker.stats())
+    }
+
     /// (Turbo.) The clocks the APU owes, run now, in order (before anything looks
     /// at it: a register access, the end of a run).
     #[inline(always)]
@@ -343,13 +349,14 @@ impl Board {
     /// (Turbo, threads.) Before this side touches the PPU: the worker has run it
     /// to the last published target and stays put until the next publish.
     #[inline(always)]
-    fn ppu_join(&mut self) {
+    fn ppu_join(&mut self, site: usize) {
         #[cfg(feature = "threads")]
         if self.threads_on {
             if let Some(worker) = &self.worker {
-                worker.join();
+                worker.join(site);
             }
         }
+        let _ = site;
     }
 
     /// (Turbo, threads.) Let the worker run the PPU to `t` (called only while
@@ -429,7 +436,7 @@ impl Board {
     #[inline(always)]
     fn ppu_follow(&mut self, t: i64) {
         if t >= self.ppu_due {
-            self.ppu_join();
+            self.ppu_join(0);
             self.ppu.run_to(t);
             self.ppu_seen();
             if self.catch_up {
@@ -531,7 +538,7 @@ impl Board {
         }
         // Turbo, threads: the controllers are handed `&Ppu`.
         if self.strobe.is_some() || self.pad_oe >= 0 {
-            self.ppu_join();
+            self.ppu_join(1);
         }
         if self.put {
             if let Some(out) = self.strobe.take() {
@@ -646,7 +653,7 @@ impl Board {
         self.internal_bus = value;
         let ppu_register = (0x2000..0x4000).contains(&address);
         if ppu_register || address >= 0x8000 {
-            self.ppu_join();
+            self.ppu_join(if ppu_register { 2 } else { 3 });
         }
         if ppu_register {
             let register = address & 7;
@@ -692,7 +699,7 @@ impl Board {
     fn read(&mut self, address: u16, t: i64) -> u8 {
         if (0x2000..0x4000).contains(&address) {
             let register = address & 7;
-            self.ppu_join();
+            self.ppu_join(4);
             self.ppu.run_to(t + self.ppu_access);
             let value = self.ppu.read_register(register);
             self.ppu.run_to(t);
@@ -755,7 +762,7 @@ impl Board {
             return status | (self.internal_bus & 0x20);
         } else if address == 0x4016 || address == 0x4017 {
             // Turbo, threads: the controllers are handed `&Ppu`.
-            self.ppu_join();
+            self.ppu_join(5);
             let port = (address - 0x4016) as usize;
             self.pad_oe = port as i32;
             if port == 1 {
@@ -848,7 +855,7 @@ impl Board {
     /// OAM and DMC DMA, run inside the CPU's stalled read of `address`.
     fn dma(&mut self, address: u16, frame: &mut Frame) {
         // Turbo, threads: the DMA's cycles touch the PPU ($2004, the run_to's).
-        self.ppu_join();
+        self.ppu_join(6);
         let page = self.oam_dma_page.take();
         let mut oam_next: u32 = if page.is_some() { 0 } else { 256 };
         let mut oam_value: Option<u8> = None;
@@ -885,7 +892,7 @@ impl Board {
                 self.data_bus = value;
                 // Turbo, threads: the DMA's own reads publish (ppu_follow), so the
                 // worker may be running again: joined before every touch.
-                self.ppu_join();
+                self.ppu_join(7);
                 self.ppu.run_to(t + self.ppu_access);
                 self.ppu.oam_dma_write(value);
                 self.ppu.run_to(t);
@@ -909,7 +916,7 @@ impl Board {
         };
         if halted & 0xFFE0 != 0x4000 {
             if (0x4000..0x4020).contains(&address) {
-                self.ppu_join();
+                self.ppu_join(8);
                 self.ppu.run_to(t);
                 self.ppu_seen();
             }
