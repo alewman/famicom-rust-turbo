@@ -129,7 +129,7 @@ dependencies = [
  "serde-big-array",
  "serde_json",
  "sha1",
- "sixfiveohtwo",
+ "sixfiveohtwo-fast",
  "ym2413-rust",
  "z80-rust",
  "zip",
@@ -294,9 +294,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
-name = "sixfiveohtwo"
+name = "sixfiveohtwo-fast"
 version = "0.1.0"
-source = "git+https://github.com/alewman/6502-rust?rev=71747eb9036702109fb206eb9fe88174a9dcc989#71747eb9036702109fb206eb9fe88174a9dcc989"
+source = "git+https://github.com/alewman/6502-rust-fast?rev=af78ec0e74cf0abc13799ae451434f9204dcddf1#af78ec0e74cf0abc13799ae451434f9204dcddf1"
 dependencies = [
  "serde",
  "serde_json",

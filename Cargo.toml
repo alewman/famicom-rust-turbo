@@ -12,11 +12,13 @@ publish = false
 name = "famicom_rust"
 
 [dependencies]
-# 6502-rust (crate sixfiveohtwo), transcribed from 6502-python 741419a; its
-# NMOS core is identical to 6502-python 9dc34bd (the two differ only in tooling),
-# which the reference, famicom-python b3dbf1b, pins as e73f471 (9dc34bd after
-# 6502-python's history rewrite, the same tree).
-sixfiveohtwo = { git = "https://github.com/alewman/6502-rust", rev = "71747eb9036702109fb206eb9fe88174a9dcc989" }
+# 6502-rust-fast (crate sixfiveohtwo, package sixfiveohtwo-fast), the family's fast
+# tier of 6502-rust (transcribed from 6502-python 741419a; its NMOS core is identical
+# to 6502-python 9dc34bd, which the reference, famicom-python b3dbf1b, pins as
+# e73f471). Proven identical to 6502-rust by its own ladder (rungs 1-5, an in-process
+# lockstep, seeded faults); turbo's gate checks it again from the board's side. On
+# the New 3DS about 1% over 6502-rust (2026-11-28).
+sixfiveohtwo = { package = "sixfiveohtwo-fast", git = "https://github.com/alewman/6502-rust-fast", rev = "af78ec0e74cf0abc13799ae451434f9204dcddf1" }
 # The VRC7's sound chip (mapper 85): the restarted ym2413-rust (2026-11-13), proven
 # equivalent to the restarted ym2413-python.
 ym2413-rust = { package = "ym2413-rust", git = "https://github.com/alewman/ym2413-rust", rev = "94df223e3e5b32d4042f321a834f6214a5ef9692", features = ["serde"] }
