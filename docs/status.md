@@ -256,7 +256,8 @@ desktop's:
 | `78017ec`, the plain bus path | 27.80 | 37.32 (0.746x) |
 | the same, no wait-stats timers | 28.06 | 38.20 (0.764x) |
 | `2d6162b`, the quiet APU in closed form, plain tiles | 27.22 | 38.28 |
-| `6f671f9`, `quiet_free` without a 64-bit division | 28.68 | **40.50 (0.810x)** |
+| `6f671f9`, `quiet_free` without a 64-bit division | 28.68 | 40.50 (0.810x) |
+| `c420d3a`, a visible line's dots 257-340 as one span | 31.20 | **44.40 (0.888x)** |
 
 The ARM11 divides in software: with the closed form's division per stretch, switching it
 off ran faster (28.55 against 27.02); with the division only when a stretch reaches a
