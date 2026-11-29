@@ -272,15 +272,12 @@ FAULTS = [
         "caught",
         "threads",
     ),
-    # Step 10: the tile path on a board that watches the PPU's address, missing the
-    # latch of a tile's low pattern byte (MMC3: an A12 rise not seen).
-    (
-        "tile-watch-no-ale",
-        "src/ppu.rs",
-        "                            self.time = at(dot + 4);\n                            self.ale(pattern);",
-        "                            self.time = at(dot + 4);",
-        "caught",
-    ),
+    # (Step 10, the tile path's address latches for a board that watches them: a
+    # latch left out there is an equivalent mutant for the MMC3. Inside a tile A12
+    # is low for at most 4 dots (the nametable and attribute fetches) and the
+    # filter counts a rise only after three M2 falls low (about 9 dots), so no
+    # in-tile change of A12 is counted; the rise each line counts comes in the
+    # dots after 256, which stay on their own path. Not a fault the gate can see.)
     (
         "internal-status-bit",
         "src/ppu.rs",
