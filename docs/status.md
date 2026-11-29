@@ -257,7 +257,19 @@ desktop's:
 | the same, no wait-stats timers | 28.06 | 38.20 (0.764x) |
 | `2d6162b`, the quiet APU in closed form, plain tiles | 27.22 | 38.28 |
 | `6f671f9`, `quiet_free` without a 64-bit division | 28.68 | 40.50 (0.810x) |
-| `c420d3a`, a visible line's dots 257-340 as one span | 31.20 | **44.40 (0.888x)** |
+| `c420d3a`, a visible line's dots 257-340 as one span | 31.20 | 44.40 (0.888x) |
+| `52c7e37`, the APU's quiet clocks shared with the worker (it takes them only with the PPU at its target; the CPU thread takes the rest, also while it waits) | 32.36 | **50.21 (1.004x)** |
+
+**Real time, exact (2026-11-28).** Super Tilt Bro (PAL, 50 Hz) on the New 3DS, 600 frames
+in 11.950 s with the PPU worker on core 2: 1.004x real time, check 25C63A23, the per-frame
+trace byte-identical to the desktop's (and so to famicom-rust-fast's observables, which
+the gate holds the desktop to). x4.31 over famicom-rust-fast's 11.66 frames/s on the same
+device. The bench hashes every picture and the samples, work a frontend does not do; it
+has no display or sound output, which a frontend adds. One game so far; the threading is
+the prototype (docs/multicore-design.md, soundness). Along the way (with `wait-stats`):
+the worker taking APU clocks after every PPU chunk left the PPU about 41,000 dots behind
+at vblank (44.58 frames/s); taking them only when the PPU is at its target halved that
+(47.32).
 
 The ARM11 divides in software: with the closed form's division per stretch, switching it
 off ran faster (28.55 against 27.02); with the division only when a stretch reaches a
