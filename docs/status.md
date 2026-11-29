@@ -200,6 +200,22 @@ Check 25C63A23 both ways, and the threaded per-frame trace is byte-identical to 
 desktop's. Against famicom-rust-fast's 11.66 that is x2.28. APU catch-up barely moved one
 thread on the device (x1.01, against x1.11 on the desktop).
 
+**The PPU's batching on the New 3DS (2026-11-28, turbo `14b18dc`).** Super Tilt Bro
+(PAL), 600 frames: one thread 23.76 frames/s (0.475x real time; x1.25 over `28ec34b`'s
+18.99), the PPU worker on core 2 35.51 frames/s (0.710x; x1.35 over 26.35). Check
+25C63A23 both ways, and the threaded trace is byte-identical to the desktop's. Against
+famicom-rust-fast's 11.66 that is x3.05. With `wait-stats`, in a run of 16,897 ms the
+CPU thread waited 1,387 ms (8%) and the worker was busy 9,800 ms (58%), so the CPU
+thread's own work (about 15.5 s) is now the bound. Real time is 12 s for these 600
+frames.
+
+Desktop (WSL, 3,000 frames, 3 rounds, against `a57d6e4`): Super Tilt Bro about 1,050 to
+1,350 frames/s on one thread and 1,375 to 1,880 threaded; quantum_disco_brothers 1,200
+to 1,555 and 1,575 to 2,180. The same checks. Gate 81 of 81 (with the new
+`turbo-oam-read-late` probe); states 71 of 71; the step's faults `tile-attr-next` (2
+of 81), `tile-pattern-swap` (8), `eval-done-unstepped` (1, the probe) and
+`sprite0-right-edge` (2, now through the shared `sprite_mix`) caught.
+
 **ThreadSanitizer, on the gaming PC's WSL (2026-11-28, turbo `8174749`).** `famicom-bench`
 built with `RUSTFLAGS=-Zsanitizer=thread`, `-Zbuild-std`, nightly, `--features threads`,
 run with `FAMICOM_TURBO_THREADS=1` (the `ppu` thread seen running, 2.1 s of CPU in a 3,000-frame
