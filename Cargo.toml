@@ -18,7 +18,7 @@ name = "famicom_rust"
 # e73f471). Proven identical to 6502-rust by its own ladder (rungs 1-5, an in-process
 # lockstep, seeded faults); turbo's gate checks it again from the board's side. On
 # the New 3DS about 1% over 6502-rust (2026-11-28).
-sixfiveohtwo = { package = "sixfiveohtwo-fast", git = "https://github.com/alewman/6502-rust-fast", rev = "af78ec0e74cf0abc13799ae451434f9204dcddf1" }
+sixfiveohtwo = { package = "sixfiveohtwo-fast", git = "https://github.com/alewman/6502-rust-fast", rev = "c89a11a2eddedbee48baf8573aa0dba9f9d52866" }
 # The VRC7's sound chip (mapper 85): the restarted ym2413-rust (2026-11-13), proven
 # equivalent to the restarted ym2413-python.
 ym2413-rust = { package = "ym2413-rust", git = "https://github.com/alewman/ym2413-rust", rev = "94df223e3e5b32d4042f321a834f6214a5ef9692", features = ["serde"] }

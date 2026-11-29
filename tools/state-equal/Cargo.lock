@@ -322,7 +322,7 @@ dependencies = [
 [[package]]
 name = "sixfiveohtwo-fast"
 version = "0.1.0"
-source = "git+https://github.com/alewman/6502-rust-fast?rev=af78ec0e74cf0abc13799ae451434f9204dcddf1#af78ec0e74cf0abc13799ae451434f9204dcddf1"
+source = "git+https://github.com/alewman/6502-rust-fast?rev=c89a11a2eddedbee48baf8573aa0dba9f9d52866#c89a11a2eddedbee48baf8573aa0dba9f9d52866"
 dependencies = [
  "serde",
  "serde_json",
