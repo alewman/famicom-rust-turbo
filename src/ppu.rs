@@ -693,7 +693,7 @@ impl Ppu {
                 before = ((base + x0 + 6) as i64, values[6], at(dot + 6));
                 newest = ((base + x0 + 7) as i64, values[7], at(dot + 7));
                 let v = self.v;
-                match self.chr_view {
+                match &self.chr_view {
                     // The four fetches through the view, as `fetch` makes them when
                     // no octal address or buffer refill is pending (both come only
                     // from register accesses, never mid-span, and the first fetch
@@ -1544,7 +1544,7 @@ impl Ppu {
             address = (address & 0x3F00) | octal;
         }
         // Turbo: the same two lookups through the view (docs/multicore-design.md).
-        if let Some(view) = self.chr_view {
+        if let Some(view) = &self.chr_view {
             let value = match address >= 0x2000 {
                 true => match view.ciram_a10(address) {
                     Some(a10) => self.ciram[((a10 as usize) << 10) | (address as usize & 0x3FF)],
