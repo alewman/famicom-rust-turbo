@@ -322,6 +322,31 @@ the CPU thread and the board's bus code the larger one (as the Linux machine's x
 profile said); turbo pins it from `b9821fe`. MMC3 has no worker yet (its fetches touch
 the cartridge's A12 state) and no tile path (the cartridge must see each A12 change).
 
+**Steps 7 and 8 on the Linux machine (2026-11-28, turbo `5b29353`, `--jobs 4`).**
+References, caches and commands as before (`external/observable/s78-*`). The new probe's
+reference trace (`turbo-probes/turbo-apu-quiet`) was made by famicom-python `b5dbd2f`
+through `scripts/lockstep.py --reference-cache external/refcache-turbo`: 1 of 1 identical on
+the full trace.
+
+| Gate | Default build | Worker on |
+| --- | --- | --- |
+| The 13 tables and `cases-turbo.tsv`, `--observable` | 1,136 of 1,136 (turbo 82) | 1,136 of 1,136 |
+| Rung 5's passive boards' dumps | 29 of 29 | 29 of 29 |
+| The APU-heavy test ROMs (the 62 of the APU gate, as their own table) | 62 of 62 | 62 of 62, three runs |
+| Rung 5's DMC-using dumps (53, as their own table) | 53 of 53 | 53 of 53, three runs |
+| `cases-turbo.tsv` | 82 of 82 | 82 of 82, three runs |
+| `scripts/turbo-gate.sh`; `scripts/turbo-states.sh` | 82 of 82; 73 of 73 (the probe's ROM among them) and Super Tilt Bro 1 of 1 | |
+| `scripts/turbo_seeded_faults.py`, run whole | 27 of 27 as expected, no refusal | |
+
+No worker-on run differed from another. The faults with the probe: `apu-skip-past-triangle`
+and `apu-skip-parity` caught by 4 each (deadline_console_invitro, quantum_disco_brothers,
+TANESPOT, `turbo-apu-quiet`), so a test ROM now catches the closed form.
+`sprite-span-no-time` 80 of 82. `thread-apu-unfinished`: the script printed "88 of 105
+cases differ" because it counts lines; 21 of the faulted traces crashed with glibc's
+"realloc(): invalid old size", whose message spans lines. Counted by case it is 64 of 82:
+43 differ, 21 crash (the fault lets both threads run the APU at once), 18 identical. Lists:
+`s78-default/new-faults-cases.log`, raw output `s78-default/*.raw.log`.
+
 **ThreadSanitizer, on the gaming PC's WSL (2026-11-28, turbo `8174749`).** `famicom-bench`
 built with `RUSTFLAGS=-Zsanitizer=thread`, `-Zbuild-std`, nightly, `--features threads`,
 run with `FAMICOM_TURBO_THREADS=1` (the `ppu` thread seen running, 2.1 s of CPU in a 3,000-frame
