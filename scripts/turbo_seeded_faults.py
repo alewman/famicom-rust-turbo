@@ -253,6 +253,15 @@ FAULTS = [
         "caught",
         "threads",
     ),
+    # Step 9: MMC3 catch-up with no bound on its IRQ (the PPU run late past the
+    # A12 rise that raises it: the IRQ seen late).
+    (
+        "mmc3-irq-unbounded",
+        "src/cartridge/mmc3.rs",
+        "        if m.irq || !m.irq_enabled {",
+        "        if true || m.irq || !m.irq_enabled {",
+        "caught",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",

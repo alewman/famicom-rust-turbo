@@ -86,6 +86,10 @@ pub struct Board {
     /// (Turbo.) Catch the PPU up on the first cycle at or after this time
     /// ([`Ppu::next_due`]); `i64::MIN` while catch-up is off (every cycle).
     ppu_due: i64,
+    /// (Turbo.) This run's catch-up is for a `ppu_deferrable` board, not a
+    /// passive one: the PPU is also caught up before `irq_quiet_until`, and no
+    /// worker runs it (its fetches touch the cartridge).
+    cart_due: bool,
     /// (Turbo.) The cartridge may raise IRQ (not `irq_never`); when false the
     /// end of each cycle does not ask it.
     cart_irq: bool,
@@ -248,6 +252,7 @@ impl Board {
             catch_up: false,
             ppu_due: i64::MIN,
             cart_irq,
+            cart_due: false,
             prg_rom,
             prg_pages,
             prg_direct: false,
@@ -295,7 +300,8 @@ impl Board {
     /// Vs. mainboard and no disk-change observer. Otherwise nothing changes: the
     /// PPU runs to every cycle as inherited.
     pub fn begin_catch_up(&mut self) {
-        self.catch_up = self.ppu.cart.ppu_passive()
+        let passive = self.ppu.cart.ppu_passive();
+        self.catch_up = (passive || self.ppu.cart.ppu_deferrable())
             && self.expansion.is_none()
             && self.vs.is_none()
             && self.auto_disk.is_none()
@@ -303,8 +309,9 @@ impl Board {
                 .pads
                 .iter_mut()
                 .all(|pad| pad.as_any_mut().is::<StandardController>());
+        self.cart_due = self.catch_up && !passive;
         self.ppu_due = if self.catch_up {
-            self.ppu.next_due()
+            self.next_due()
         } else {
             i64::MIN
         };
@@ -320,7 +327,7 @@ impl Board {
         self.plain = self.catch_up && !self.counts_m2 && !self.snoop_reads && !self.route_audio;
         #[cfg(feature = "threads")]
         {
-            self.threads_on = self.threaded && self.catch_up;
+            self.threads_on = self.threaded && self.catch_up && !self.cart_due;
             if self.threads_on && self.worker.is_none() {
                 #[cfg(target_os = "horizon")]
                 {
@@ -563,10 +570,22 @@ impl Board {
             }
             self.ppu_seen();
             if self.catch_up {
-                self.ppu_due = self.ppu.next_due();
+                self.ppu_due = self.next_due();
             }
         } else {
             self.ppu_publish(t);
+        }
+    }
+
+    /// (Turbo.) When the PPU must next be caught up: its own next event, and for
+    /// a deferrable board, before its IRQ could change.
+    #[inline(always)]
+    fn next_due(&self) -> i64 {
+        let due = self.ppu.next_due();
+        if self.cart_due {
+            due.min(self.ppu.cart.irq_quiet_until(self.ppu.time))
+        } else {
+            due
         }
     }
 
@@ -576,7 +595,7 @@ impl Board {
     fn ppu_rescheduled(&mut self) {
         self.ppu_seen();
         if self.catch_up {
-            self.ppu_due = self.ppu.next_due();
+            self.ppu_due = self.next_due();
         }
     }
 

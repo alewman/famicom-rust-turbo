@@ -251,6 +251,29 @@ impl Mmc3Like for Mmc3Board {
 
 impl Cartridge for Mmc3Board {
     mmc3_cartridge!(cpu_write, ppu_address);
+    // Turbo: the A12 filter works from the fetches' own times, the banks change
+    // only on writes at $8000-$FFFF, and the CPU side sees the counter only
+    // through irq().
+    fn ppu_deferrable(&self) -> bool {
+        true
+    }
+    // Turbo: irq() rises only when a counted A12 rise brings the counter to 0
+    // with the IRQ enabled; nothing PPU-side clears it. Counted rises are more
+    // than two CPU cycles apart (A12 must have been low through three M2 falls:
+    // a12_ready > the fall + 2 cycles > the last rise + 2 cycles), so the k-th
+    // from now is no earlier than now + (k - 1) * 2 cycles.
+    fn irq_quiet_until(&self, now: i64) -> i64 {
+        let m = &self.m;
+        if m.irq || !m.irq_enabled {
+            return i64::MAX;
+        }
+        let rises = if m.counter == 0 || m.reload {
+            m.latch as i64 + 1
+        } else {
+            m.counter as i64
+        };
+        now + (rises - 1) * 2 * m.b.cpu_cycle_ticks
+    }
 }
 
 /// Submapper 4.3: MC-ACC, clocked on every eighth fall of A12, unfiltered.

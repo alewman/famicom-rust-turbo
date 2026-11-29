@@ -88,6 +88,20 @@ pub trait Cartridge: crate::state::Snapshot {
     fn ppu_passive(&self) -> bool {
         false
     }
+    /// (Turbo.) Not passive, but the PPU's fetches may still run late: what they
+    /// do to the board (`ppu_address`, `ppu_read`, `ciram_a10`) depends only on the
+    /// fetches and their own times, and the CPU side sees it only through `irq()`,
+    /// which [`Cartridge::irq_quiet_until`] bounds; banks and mirroring change
+    /// only on CPU writes at $8000-$FFFF (the board catches the PPU up before
+    /// those). False unless a board is checked and says so.
+    fn ppu_deferrable(&self) -> bool {
+        false
+    }
+    /// (Turbo, with `ppu_deferrable`.) A master time before which no PPU fetch
+    /// after `now` (the PPU's time) can change `irq()`; `i64::MAX` when none can.
+    fn irq_quiet_until(&self, _now: i64) -> i64 {
+        i64::MIN
+    }
     /// (Turbo.) `irq()` is false for good: the board has no IRQ source, so the
     /// board need not ask every cycle. False unless a board is checked and says so.
     fn irq_never(&self) -> bool {
