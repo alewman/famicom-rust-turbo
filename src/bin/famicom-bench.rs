@@ -99,6 +99,21 @@ fn main() {
                 stats.joins,
                 ms(stats.worker_busy_us)
             );
+            let (n, cpu, busy) = system.cpu.bus.to_vblank;
+            if n != 0 {
+                println!(
+                    "    run start to vblank: {:.1} us of the CPU thread, the worker busy {:.1} us of it",
+                    cpu as f64 / n as f64,
+                    busy as f64 / n as f64
+                );
+            }
+            for (line, (n, lag, us)) in &system.cpu.bus.event_waits {
+                println!(
+                    "    event at line {line}: {n} waits, {:.0} ms, {:.0} dots behind on average",
+                    *us as f64 / 1000.0,
+                    *lag as f64 / *n as f64 / system.cpu.bus.ppu.dot_ticks as f64
+                );
+            }
             for (site, name) in famicom_rust::worker::SITE_NAMES.iter().enumerate() {
                 if stats.site_waits[site] != 0 {
                     println!(

@@ -89,6 +89,9 @@ pub struct PpuWorker {
     published: u32,
     #[cfg(feature = "wait-stats")]
     stats: std::cell::Cell<WaitStats>,
+    /// (wait-stats) The last join's wait, if it waited: ticks behind, microseconds.
+    #[cfg(feature = "wait-stats")]
+    pub last_wait: std::cell::Cell<(u64, u64)>,
 }
 
 /// The 3DS: `std::thread` cannot choose a core (it always takes the default, the
@@ -168,6 +171,8 @@ impl PpuWorker {
             published: 0,
             #[cfg(feature = "wait-stats")]
             stats: Default::default(),
+            #[cfg(feature = "wait-stats")]
+            last_wait: Default::default(),
         })
     }
 
@@ -194,6 +199,8 @@ impl PpuWorker {
             published: 0,
             #[cfg(feature = "wait-stats")]
             stats: Default::default(),
+            #[cfg(feature = "wait-stats")]
+            last_wait: Default::default(),
         }
     }
 
@@ -251,6 +258,7 @@ impl PpuWorker {
                 stats.cpu_wait_us += us;
                 stats.site_waits[site] += 1;
                 stats.site_wait_us[site] += us;
+                self.last_wait.set(((target - behind) as u64, us));
             }
             self.stats.set(stats);
         }

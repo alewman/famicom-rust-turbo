@@ -110,6 +110,19 @@ pub struct Board {
     threads_on: bool,
     #[cfg(feature = "threads")]
     publish_at: i64,
+    /// (Turbo, threads.) CPU cycles between publishes (64 unless the host sets it).
+    #[cfg(feature = "threads")]
+    publish_cycles: i64,
+    /// (wait-stats) The event joins that waited, by the PPU line they ran to:
+    /// (waits, ticks behind, microseconds).
+    #[cfg(feature = "wait-stats")]
+    pub event_waits: std::collections::BTreeMap<i32, (u64, u64, u64)>,
+    /// (wait-stats) When this run began, and the worker's busy microseconds then;
+    /// summed to each vblank wait: (waits, CPU microseconds, worker busy microseconds).
+    #[cfg(feature = "wait-stats")]
+    run_began: Option<(std::time::Instant, u64)>,
+    #[cfg(feature = "wait-stats")]
+    pub to_vblank: (u64, u64, u64),
     /// (Turbo, threads, the 3DS.) The core the worker is made on.
     #[cfg(feature = "threads")]
     worker_core: i32,
@@ -235,6 +248,14 @@ impl Board {
             #[cfg(feature = "threads")]
             publish_at: 0,
             #[cfg(feature = "threads")]
+            publish_cycles: 64,
+            #[cfg(feature = "wait-stats")]
+            event_waits: Default::default(),
+            #[cfg(feature = "wait-stats")]
+            run_began: None,
+            #[cfg(feature = "wait-stats")]
+            to_vblank: (0, 0, 0),
+            #[cfg(feature = "threads")]
             worker_core: 2,
             put: false,
             apu_pending: 0,
@@ -296,6 +317,11 @@ impl Board {
             if self.threads_on {
                 if let Some(worker) = &mut self.worker {
                     worker.start(&mut self.ppu);
+                    #[cfg(feature = "wait-stats")]
+                    {
+                        self.run_began =
+                            Some((std::time::Instant::now(), worker.stats().worker_busy_us));
+                    }
                 }
                 self.publish_at = self.t;
             }
@@ -315,6 +341,19 @@ impl Board {
     #[cfg(feature = "threads")]
     pub fn set_worker_core(&mut self, core: i32) {
         self.worker_core = core;
+    }
+
+    #[cfg(feature = "wait-stats")]
+    fn timing_vblank_line(&self) -> i32 {
+        self.ppu.timing.vblank_line
+    }
+
+    /// (Turbo, feature `threads`, measuring.) CPU cycles between the targets the
+    /// worker is given (64 by default): fewer, longer runs for it, against a
+    /// longer stretch the CPU thread runs itself after a join.
+    #[cfg(feature = "threads")]
+    pub fn set_publish_cycles(&mut self, cycles: i64) {
+        self.publish_cycles = cycles.max(1);
     }
 
     /// (Turbo, feature `threads`.) Whether a worker thread exists (it was asked
@@ -372,7 +411,7 @@ impl Board {
     fn ppu_publish(&mut self, t: i64) {
         #[cfg(feature = "threads")]
         if self.threads_on && t >= self.publish_at {
-            self.publish_at = t + 64 * self.cycle_ticks;
+            self.publish_at = t + self.publish_cycles * self.cycle_ticks;
             if let Some(worker) = &mut self.worker {
                 worker.publish(t);
             }
@@ -444,8 +483,31 @@ impl Board {
     #[inline(always)]
     fn ppu_follow(&mut self, t: i64) {
         if t >= self.ppu_due {
+            #[cfg(feature = "wait-stats")]
+            let reached = std::time::Instant::now();
             self.ppu_join(0);
             self.ppu.run_to(t);
+            #[cfg(feature = "wait-stats")]
+            if let (Some(worker), Some((began, busy))) = (&self.worker, self.run_began) {
+                if self.ppu.line == self.timing_vblank_line()
+                    || self.ppu.line == self.timing_vblank_line() - 1
+                {
+                    let busy_now = worker.stats().worker_busy_us;
+                    self.to_vblank.0 += 1;
+                    self.to_vblank.1 += (reached - began).as_micros() as u64;
+                    self.to_vblank.2 += busy_now - busy;
+                }
+            }
+            #[cfg(feature = "wait-stats")]
+            if let Some(worker) = &self.worker {
+                let (lag, us) = worker.last_wait.take();
+                if us != 0 || lag != 0 {
+                    let entry = self.event_waits.entry(self.ppu.line).or_default();
+                    entry.0 += 1;
+                    entry.1 += lag;
+                    entry.2 += us;
+                }
+            }
             self.ppu_seen();
             if self.catch_up {
                 self.ppu_due = self.ppu.next_due();
