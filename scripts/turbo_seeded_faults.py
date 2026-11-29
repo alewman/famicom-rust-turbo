@@ -165,6 +165,31 @@ FAULTS = [
         "            self.apu.write(address, value);",
         "caught",
     ),
+    # The PPU's batching (step 4): a tile's pixels with the attribute fetched for
+    # the next tile; a tile's pattern bytes swapped; the closed form after sprite
+    # evaluation is done leaving the OAM address unstepped (seen by a $2004 read
+    # during rendering, or by evaluation's end on the next sprite fetch's bus).
+    (
+        "tile-attr-next",
+        "src/ppu.rs",
+        "        let at = self.at_latch;\n        let fill = |set: bool|",
+        "        let at = (self.at_byte >> (((self.v >> 4) & 4) | (self.v & 2))) & 3;\n        let fill = |set: bool|",
+        "caught",
+    ),
+    (
+        "tile-pattern-swap",
+        "src/cartridge/banked.rs",
+        "unsafe { (*self.chr.add(i), *self.chr.add(i + 8)) }",
+        "unsafe { (*self.chr.add(i + 8), *self.chr.add(i)) }",
+        "caught",
+    ),
+    (
+        "eval-done-unstepped",
+        "src/ppu.rs",
+        "            self.oam_addr = ((a + 4 * (evens as u32 - 1)) & 0xFF) as u8;",
+        "            self.oam_addr = ((a + 4 * (evens as u32 - 2)) & 0xFF) as u8;",
+        "caught",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",

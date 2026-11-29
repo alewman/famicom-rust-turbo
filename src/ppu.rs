@@ -704,8 +704,7 @@ impl Ppu {
         self.at_hi = ((r(self.at_hi, fill(at & 2 != 0)) << 7) | (fill(at & 2 != 0) & 0x7F)) as u16;
         let mux = self.mux;
         let mut values = [0u8; 8];
-        let sprites = &self.sprite_line[x0..x0 + 8];
-        let no_sprites = sprites.iter().all(|&s| s == 0);
+        let no_sprites = self.sprite_line[x0..x0 + 8].iter().all(|&s| s == 0);
         for p in 0..8 {
             let x = x0 + p;
             let bit = 7 - p as u32;
@@ -716,18 +715,11 @@ impl Ppu {
                     bg |= ((((ahi >> bit) & 1) << 3) | (((alo >> bit) & 1) << 2)) as u8;
                 }
             }
-            let mut index = bg;
-            if !no_sprites {
-                let sprite = sprites[p];
-                if sprite != 0 && mux & 0x10 != 0 && (x >= 8 || mux & 0x04 != 0) {
-                    if bg != 0 && sprite & IS_SPRITE0 != 0 && x != 255 {
-                        self.status |= SPRITE0;
-                    }
-                    if !(bg != 0 && sprite & BEHIND != 0) {
-                        index = sprite & 0x1F;
-                    }
-                }
-            }
+            let index = if no_sprites {
+                bg
+            } else {
+                self.sprite_mix(x, bg, self.sprite_line[x])
+            };
             values[p] = self.palette[index as usize];
         }
         values
@@ -1112,7 +1104,16 @@ impl Ppu {
             }
         }
         let sprite = self.sprite_line[x];
-        let index = if sprite != 0 && mux & 0x10 != 0 && (x >= 8 || mux & 0x04 != 0) {
+        let index = self.sprite_mix(x, bg, sprite);
+        self.palette[index as usize]
+    }
+
+    /// Pixel `x`'s palette index from its background index and its sprite line
+    /// entry (sprite 0's hit noted).
+    #[inline(always)]
+    fn sprite_mix(&mut self, x: usize, bg: u8, sprite: u8) -> u8 {
+        let mux = self.mux;
+        if sprite != 0 && mux & 0x10 != 0 && (x >= 8 || mux & 0x04 != 0) {
             if bg != 0 && sprite & IS_SPRITE0 != 0 && x != 255 {
                 self.status |= SPRITE0;
             }
@@ -1123,8 +1124,7 @@ impl Ppu {
             }
         } else {
             bg
-        };
-        self.palette[index as usize]
+        }
     }
 
     /// Record pixel `x` of `line` as computed now, and draw it.

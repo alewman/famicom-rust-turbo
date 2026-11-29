@@ -70,6 +70,49 @@ The listing (address: bytes  source):
     C073: 40        rti              ; NMI and IRQ (neither is enabled)
     FFF0: 00 01                      ; the bank table
     FFFA: 73 C0 00 C0 73 C0          ; NMI, RESET, IRQ
+
+turbo-oam-read-late.nes (NROM): OAM filled so no sprite is in range on any line
+(each sprite's Y $F0-$FF, varied by its number; the other bytes their address), the
+background and sprites on, then $2004 read without end. With no sprite to copy,
+evaluation is done by about dot 193, and on the dots after it the OAM bus shows
+OAM at the evaluation's address, stepped a sprite each two dots: each read's value
+is that sprite's Y. That is what the PPU's batching computes in closed form
+(`evaluation_done_to`), and what `turbo_seeded_faults.py`'s eval-done-unstepped
+needs to be seen; no collection ROM reads $2004 there.
+
+    C000: 78        sei
+    C001: D8        cld
+    C002: A2 FF     ldx #$FF
+    C004: 9A        txs
+    C005: A9 00     lda #0
+    C007: 8D 00 20  sta $2000
+    C00A: 8D 01 20  sta $2001
+    C00D: 2C 02 20  bit $2002        ; two vblanks
+    C010: 10 FB     bpl $C00D
+    C012: 2C 02 20  bit $2002
+    C015: 10 FB     bpl $C012
+    C017: A9 00     lda #0
+    C019: 8D 03 20  sta $2003
+    C01C: A2 00     ldx #0
+    C01E: 8A        txa              ; OAM byte X
+    C01F: 29 03     and #3
+    C021: D0 07     bne $C02A
+    C023: 8A        txa              ; a Y: $F0 | sprite number's low bits
+    C024: 4A        lsr
+    C025: 4A        lsr
+    C026: 09 F0     ora #$F0
+    C028: D0 01     bne $C02B
+    C02A: 8A        txa              ; the others: the address
+    C02B: 8D 04 20  sta $2004
+    C02E: E8        inx
+    C02F: D0 ED     bne $C01E
+    C031: A9 18     lda #$18         ; background and sprites on
+    C033: 8D 01 20  sta $2001
+    C036: AD 04 20  lda $2004        ; 16 times
+    ...
+    C066: 4C 36 C0  jmp $C036
+    C069: 40        rti
+    FFFA: 69 C0 00 C0 69 C0
 """
 
 from __future__ import annotations
@@ -104,11 +147,32 @@ def cnrom_split() -> bytes:
     return header + bytes(prg) + bytes(chr_rom)
 
 
+OAM_READ_LATE_CODE = bytes.fromhex(
+    "78 D8 A2FF 9A A900 8D0020 8D0120"
+    " 2C0220 10FB 2C0220 10FB"
+    " A900 8D0320 A200"
+    " 8A 2903 D007 8A 4A 4A 09F0 D001 8A 8D0420 E8 D0ED"
+    " A918 8D0120".replace(" ", "")
+) + bytes.fromhex("AD0420") * 16 + bytes.fromhex("4C36C0 40")
+
+
+def oam_read_late() -> bytes:
+    prg = bytearray(0x4000)
+    prg[0 : len(OAM_READ_LATE_CODE)] = OAM_READ_LATE_CODE
+    assert len(OAM_READ_LATE_CODE) == 0x6A, hex(len(OAM_READ_LATE_CODE))
+    prg[0x3FFA:0x4000] = bytes([0x69, 0xC0, 0x00, 0xC0, 0x69, 0xC0])
+    chr_rom = bytearray(0x2000)
+    header = b"NES\x1a" + bytes([1, 1, 0x00, 0x00]) + bytes(8)
+    return header + bytes(prg) + bytes(chr_rom)
+
+
 def main() -> int:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "external/probes"
     out.mkdir(parents=True, exist_ok=True)
     (out / "turbo-cnrom-split.nes").write_bytes(cnrom_split())
     print(out / "turbo-cnrom-split.nes")
+    (out / "turbo-oam-read-late.nes").write_bytes(oam_read_late())
+    print(out / "turbo-oam-read-late.nes")
     return 0
 
 
