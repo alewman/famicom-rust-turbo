@@ -1057,7 +1057,20 @@ impl Apu {
     /// abort). The timers, the mix and the running sum are `clock`'s, in order.
     pub fn run_quiet(&mut self, n: u32) {
         debug_assert!(n <= self.quiet_clocks());
-        for _ in 0..n {
+        let mut left = n;
+        while left > 0 {
+            // Turbo: the stretch before the next timer fires or sample is due, at once.
+            if !self.level_dirty {
+                let free = self.quiet_free(left);
+                if free > 0 {
+                    self.skip_quiet(free);
+                    left -= free;
+                    if left == 0 {
+                        break;
+                    }
+                }
+            }
+            left -= 1;
             self.put = !self.put;
             let put = self.put;
             self.dmc.reloaded = false;
@@ -1092,6 +1105,57 @@ impl Apu {
                 self.accumulated_cycles = 0;
             }
         }
+    }
+
+    /// Turbo: of the next `left` quiet clocks, how many come before the first that
+    /// does more than count (`run_quiet`'s body): one where a timer is at 0 (the
+    /// triangle's is clocked every cycle, the others' on the cycles `put` turns
+    /// false, the first of them cycle 1 if `put` is now true, else cycle 2), or the
+    /// one where a sample falls due (`phase` reaches `cpu_hz`). The level is clean.
+    #[inline(always)]
+    fn quiet_free(&self, left: u32) -> u32 {
+        let mut free = left as i64;
+        free = free.min(self.triangle.timer as i64);
+        let first = if self.put { 1 } else { 2 };
+        let slow = self
+            .pulse1
+            .timer
+            .min(self.pulse2.timer)
+            .min(self.noise.timer)
+            .min(self.dmc.timer) as i64;
+        free = free.min(first + 2 * slow - 1);
+        if self.box_rate > 0 {
+            let due = (self.cpu_hz - self.phase + self.box_rate - 1) / self.box_rate;
+            free = free.min(due - 1);
+        }
+        free.max(0) as u32
+    }
+
+    /// Turbo: `m` quiet clocks on which no timer fires and no sample falls due,
+    /// as `run_quiet`'s body does them: the phase flipped each, the timers counted
+    /// down, the level (clean, unchanged) added to the sum once per clock, in order.
+    #[inline(always)]
+    fn skip_quiet(&mut self, m: u32) {
+        let m64 = m as i64;
+        // The slow channels' clocks among the m: on cycles 1, 3, .. if put is true now.
+        let clocked = if self.put { (m + 1) / 2 } else { m / 2 } as i32;
+        if m & 1 != 0 {
+            self.put = !self.put;
+        }
+        self.dmc.reloaded = false;
+        self.frame_cycle += m;
+        self.triangle.timer -= m as i32;
+        self.pulse1.timer -= clocked;
+        self.pulse2.timer -= clocked;
+        self.noise.timer -= clocked;
+        self.dmc.timer -= clocked;
+        self.apu_cycle += clocked as i64;
+        let add = self.level + self.expansion;
+        for _ in 0..m {
+            self.accumulated += add;
+        }
+        self.accumulated_cycles += m64;
+        self.phase += m64 * self.box_rate;
     }
 
     fn clock_frame_counter(&mut self) {

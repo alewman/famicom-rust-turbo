@@ -58,6 +58,21 @@ pub enum Event {
     WriteOamRefreshing(u8),
 }
 
+/// (Turbo.) A byte's bit 7 - p moved to bit 4p, for p = 0..8 (`tile_plain`).
+const SPREAD: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut b = 0;
+    while b < 256 {
+        let mut p = 0;
+        while p < 8 {
+            table[b] |= (((b >> (7 - p)) & 1) as u32) << (4 * p);
+            p += 1;
+        }
+        b += 1;
+    }
+    table
+};
+
 /// A sprite FIFO lane: pattern low, pattern high, attribute, X counter, and
 /// the time the lane starts drawing.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -587,6 +602,11 @@ impl Ppu {
         let base = line as usize * WIDTH;
         let emphasis = ((self.mask & 0xE0) as u16) << 1;
         let grey: u16 = if self.mask & 0x01 != 0 { 0x30 } else { 0xFF };
+        // A background index's palette value (`tile_plain`): no pattern bit, entry 0.
+        let mut table = [0u8; 16];
+        for (index, entry) in table.iter_mut().enumerate() {
+            *entry = self.palette[if index & 3 == 0 { 0 } else { index }];
+        }
         #[cfg(feature = "ablation")]
         let skip = crate::ablation::SKIP_PIXELS.load(std::sync::atomic::Ordering::Relaxed);
         #[cfg(not(feature = "ablation"))]
@@ -600,7 +620,11 @@ impl Ppu {
             // A whole tile: its first dot is a reload (phase 0, dot 9 on).
             if (dot - 1) & 7 == 0 && dot >= 9 && dot + 7 <= last && !self.watch && !skip {
                 let x0 = (dot - 2) as usize;
-                let values = self.tile_pixels(x0);
+                let values = if x0 >= 8 && self.sprite_line[x0..x0 + 8].iter().all(|&s| s == 0) {
+                    self.tile_plain(&table)
+                } else {
+                    self.tile_pixels(x0)
+                };
                 let row = &mut self.picture[base + x0..base + x0 + 8];
                 for (out, &value) in row.iter_mut().zip(values.iter()) {
                     *out = (value as u16 & grey) | emphasis;
@@ -687,21 +711,7 @@ impl Ppu {
     /// bits 16 - x down to 9 - x.
     #[inline(always)]
     fn tile_pixels(&mut self, x0: usize) -> [u8; 8] {
-        let at = self.at_latch;
-        let fill = |set: bool| if set { 0xFFu32 } else { 0 };
-        let w = |s: u16, low: u32| (((s as u32) << 1) & 0x1FF00) | low;
-        let shift = 9 - self.x as u32;
-        let lo = (w(self.bg_lo, self.lo_latch as u32) >> shift) & 0xFF;
-        let hi = (w(self.bg_hi, self.hi_latch as u32) >> shift) & 0xFF;
-        let alo = (w(self.at_lo, fill(at & 1 != 0)) >> shift) & 0xFF;
-        let ahi = (w(self.at_hi, fill(at & 2 != 0)) >> shift) & 0xFF;
-        // The shifters after the 8 dots: R shifted 7 more times, 1s shifted into
-        // bg_hi, the attribute's bits into at_lo and at_hi.
-        let r = |s: u16, low: u32| (((s as u32) << 1) & 0xFF00) | low;
-        self.bg_lo = (r(self.bg_lo, self.lo_latch as u32) << 7) as u16;
-        self.bg_hi = ((r(self.bg_hi, self.hi_latch as u32) << 7) | 0x7F) as u16;
-        self.at_lo = ((r(self.at_lo, fill(at & 1 != 0)) << 7) | (fill(at & 1 != 0) & 0x7F)) as u16;
-        self.at_hi = ((r(self.at_hi, fill(at & 2 != 0)) << 7) | (fill(at & 2 != 0) & 0x7F)) as u16;
+        let (lo, hi, alo, ahi) = self.tile_shift();
         let mux = self.mux;
         let mut values = [0u8; 8];
         let no_sprites = self.sprite_line[x0..x0 + 8].iter().all(|&s| s == 0);
@@ -721,6 +731,50 @@ impl Ppu {
                 self.sprite_mix(x, bg, self.sprite_line[x])
             };
             *out = self.palette[index as usize];
+        }
+        values
+    }
+
+    /// Turbo (step 4): a tile's four planes as bytes, pixel p in bit 7 - p (see
+    /// `tile_pixels`), and the shifters left as the tile's 8 dots leave them.
+    #[inline(always)]
+    fn tile_shift(&mut self) -> (u32, u32, u32, u32) {
+        let at = self.at_latch;
+        let fill = |set: bool| if set { 0xFFu32 } else { 0 };
+        let w = |s: u16, low: u32| (((s as u32) << 1) & 0x1FF00) | low;
+        let shift = 9 - self.x as u32;
+        let lo = (w(self.bg_lo, self.lo_latch as u32) >> shift) & 0xFF;
+        let hi = (w(self.bg_hi, self.hi_latch as u32) >> shift) & 0xFF;
+        let alo = (w(self.at_lo, fill(at & 1 != 0)) >> shift) & 0xFF;
+        let ahi = (w(self.at_hi, fill(at & 2 != 0)) >> shift) & 0xFF;
+        // The shifters after the 8 dots: R shifted 7 more times, 1s shifted into
+        // bg_hi, the attribute's bits into at_lo and at_hi.
+        let r = |s: u16, low: u32| (((s as u32) << 1) & 0xFF00) | low;
+        self.bg_lo = (r(self.bg_lo, self.lo_latch as u32) << 7) as u16;
+        self.bg_hi = ((r(self.bg_hi, self.hi_latch as u32) << 7) | 0x7F) as u16;
+        self.at_lo = ((r(self.at_lo, fill(at & 1 != 0)) << 7) | (fill(at & 1 != 0) & 0x7F)) as u16;
+        self.at_hi = ((r(self.at_hi, fill(at & 2 != 0)) << 7) | (fill(at & 2 != 0) & 0x7F)) as u16;
+        (lo, hi, alo, ahi)
+    }
+
+    /// Turbo (step 4): `tile_pixels` for a tile with no sprite pixel, right of the
+    /// left column (no clipping): each pixel's background index is its four plane
+    /// bits (`SPREAD`: a byte's bit 7 - p to nibble p), 0 when its two pattern bits
+    /// are (the attribute then does not count, as in `pixel_value`). `table` maps
+    /// an index to its palette value (`pixel_span` builds it: the palette, entry 0
+    /// for the indices with no pattern bit). Returns the 8 palette values.
+    #[inline(always)]
+    fn tile_plain(&mut self, table: &[u8; 16]) -> [u8; 8] {
+        let (lo, hi, alo, ahi) = self.tile_shift();
+        let mut values = [table[0]; 8];
+        if self.mux & 0x08 != 0 {
+            let n = SPREAD[lo as usize]
+                | (SPREAD[hi as usize] << 1)
+                | (SPREAD[alo as usize] << 2)
+                | (SPREAD[ahi as usize] << 3);
+            for (p, out) in values.iter_mut().enumerate() {
+                *out = table[((n >> (4 * p)) & 15) as usize];
+            }
         }
         values
     }

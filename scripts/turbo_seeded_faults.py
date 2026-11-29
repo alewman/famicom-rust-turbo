@@ -209,6 +209,35 @@ FAULTS = [
         "            self.apu_pending += 1;\n            let a = address as usize;",
         "caught",
     ),
+    # Step 6: the quiet APU's closed form running through the clock where the
+    # triangle's timer fires, or not flipping the get/put phase over an odd
+    # stretch; a plain tile's table giving a transparent pixel its attribute's
+    # colour instead of the backdrop.
+    (
+        "apu-skip-past-triangle",
+        "src/apu.rs",
+        "        free = free.min(self.triangle.timer as i64);",
+        "        free = free.min(self.triangle.timer as i64 + 1);",
+        "caught",
+    ),
+    (
+        "apu-skip-parity",
+        "src/apu.rs",
+        "        if m & 1 != 0 {
+            self.put = !self.put;
+        }",
+        "        if m & 1 == 2 {
+            self.put = !self.put;
+        }",
+        "caught",
+    ),
+    (
+        "tile-plain-transparent",
+        "src/ppu.rs",
+        "            *entry = self.palette[if index & 3 == 0 { 0 } else { index }];",
+        "            *entry = self.palette[index];",
+        "caught",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",
