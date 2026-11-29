@@ -460,10 +460,13 @@ fn run(shared: Arc<Shared>) {
                     shared.done.store(done, Ordering::Release);
                 }
                 // The APU's quiet clocks handed over since, if no one has claimed
-                // them (the CPU thread claims the rest when it needs the APU).
+                // them, and only once the PPU is at its target: the PPU's lag is
+                // what the CPU thread waits for at vblank (the CPU thread claims
+                // the rest when it needs the APU, or while it waits).
                 let apu_target = shared.apu_target.load(Ordering::Acquire);
                 let claimed = shared.apu_claimed.load(Ordering::Acquire);
-                if apu_target > claimed
+                if shared.target.load(Ordering::Acquire) <= done
+                    && apu_target > claimed
                     && shared
                         .apu_claimed
                         .compare_exchange(claimed, apu_target, Ordering::AcqRel, Ordering::Acquire)
