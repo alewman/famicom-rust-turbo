@@ -365,6 +365,8 @@ impl Ppu {
 
     pub fn run_to(&mut self, time: i64) {
         let ticks = self.dot_ticks;
+        #[cfg(feature = "ppu-ticks")]
+        let (began, began_time) = (crate::ticks::now(), self.time);
         while self.time < time {
             let dot = self.dot;
             let line = self.line;
@@ -383,7 +385,11 @@ impl Ppu {
                     dots = dots.min((due - self.time - 1).div_euclid(ticks));
                 }
                 let last = (dot as i64 + dots).min(WIDTH as i64) as i32;
+                #[cfg(feature = "ppu-ticks")]
+                let t0 = crate::ticks::now();
                 self.pixel_span(line, dot + 1, last);
+                #[cfg(feature = "ppu-ticks")]
+                crate::ticks::add(crate::ticks::PIXEL, crate::ticks::now() - t0, (last - dot) as u64);
                 continue;
             }
             if self.sprite_dot_ready(line, dot + 1)
@@ -399,7 +405,11 @@ impl Ppu {
                     dots = dots.min((due - self.time - 1).div_euclid(ticks));
                 }
                 let last = (dot as i64 + dots).min(DOTS as i64 - 1) as i32;
+                #[cfg(feature = "ppu-ticks")]
+                let t0 = crate::ticks::now();
                 self.sprite_span(line, dot + 1, last);
+                #[cfg(feature = "ppu-ticks")]
+                crate::ticks::add(crate::ticks::SPRITE, crate::ticks::now() - t0, (last - dot) as u64);
                 continue;
             }
             if (1..DOTS - 4).contains(&dot)
@@ -416,6 +426,8 @@ impl Ppu {
                     }
                 }
                 let dots32 = dots as i32;
+                #[cfg(feature = "ppu-ticks")]
+                let t0 = crate::ticks::now();
                 if (line as usize) < HEIGHT {
                     self.fill_backdrop(line, dot + 1, dot + dots32);
                 } else if let Some(refresh) = self.timing.oam_refresh {
@@ -426,10 +438,20 @@ impl Ppu {
                 }
                 self.dot = dot + dots32;
                 self.time += dots * ticks;
+                #[cfg(feature = "ppu-ticks")]
+                crate::ticks::add(crate::ticks::BULK, crate::ticks::now() - t0, dots as u64);
                 continue;
             }
+            #[cfg(feature = "ppu-ticks")]
+            crate::ticks::add(crate::ticks::STEP, 0, 1);
             self.step();
         }
+        #[cfg(feature = "ppu-ticks")]
+        crate::ticks::add(
+            crate::ticks::ALL,
+            crate::ticks::now() - began,
+            ((self.time - began_time) / ticks).max(0) as u64,
+        );
     }
 
     fn backdrop_index(&self) -> usize {
@@ -595,14 +617,95 @@ impl Ppu {
     /// dots schedule none; nothing inside changes what was tested.
     fn sprite_span(&mut self, line: i32, first: i32, last: i32) {
         let ticks = self.dot_ticks;
-        for dot in first..=last {
+        let mut dot = first;
+        while dot <= last {
+            // Turbo (step 8): a whole slot after the first (dots 265-320), at once.
+            if dot > 257 && dot <= 313 && (dot - 257) & 7 == 0 && dot + 7 <= last {
+                self.sprite_slot(line, dot);
+                dot += 8;
+                continue;
+            }
             self.time += ticks;
             self.dot = dot;
             if dot == DOTS - 3 {
                 self.skip_sample = self.mask & 0x18;
             }
             self.render(line, dot);
+            dot += 1;
         }
+    }
+
+    /// Turbo (step 8): the 8 dots of sprite slot `(first - 257) / 8` (1-7) of a
+    /// visible line, `first` its phase 0, as `sprite_span` would do them one by
+    /// one: each dot clears the OAM address and runs `sprite_fetch`. Nothing in
+    /// these dots changes `v`, `oam2_frozen`, `ctrl` or `watch`, so they are read
+    /// once; the cartridge sees each address latch and fetch at its own dot's time,
+    /// in order. Leaves `time` and `dot` at the slot's last dot.
+    fn sprite_slot(&mut self, line: i32, first: i32) {
+        let ticks = self.dot_ticks;
+        let start = self.time;
+        let at = |phase: i64| start + (phase + 1) * ticks;
+        let slot = ((first - 257) >> 3) as usize;
+        let watch = self.watch;
+        let advance = if self.oam2_frozen { 0 } else { 1 };
+        let v = self.v;
+        self.oam_addr = 0;
+        // Phase 0: secondary OAM's Y; the garbage nametable address.
+        self.oam2_fetch += advance;
+        self.fetch_y = self.oam2[self.oam2_fetch & 31];
+        self.garbage = 0x2000 | (v & 0x0FFF);
+        if watch {
+            self.time = at(0);
+            let g = self.garbage;
+            self.ale(g);
+        }
+        // Phase 1: the tile; the garbage nametable fetch.
+        self.oam2_fetch += advance;
+        self.fetch_tile = self.oam2[self.oam2_fetch & 31];
+        self.time = at(1);
+        let a = (0x2000 | (v & 0x0F00)) | (self.garbage & 0xFF);
+        self.nt_latch = self.fetch(a);
+        // Phase 2: the attributes.
+        self.oam2_fetch += advance;
+        let attr = self.oam2[self.oam2_fetch & 31];
+        self.fetch_attr = attr;
+        self.lanes[slot].attr = attr;
+        if watch {
+            self.time = at(2);
+            self.ale(0x2000 | (v & 0x0FFF));
+        }
+        // Phase 3: X; the second garbage fetch.
+        self.oam2_fetch += advance;
+        let x = self.oam2[self.oam2_fetch & 31];
+        self.time = at(3);
+        self.fetch(0x2000 | (v & 0x0FFF));
+        let now = self.time;
+        let lane = &mut self.lanes[slot];
+        lane.x = x;
+        // As sprite_fetch; here never true (line_start set `zero` by dot 255 of
+        // this line), which is why a seeded fault in it passes the gate.
+        if lane.zero > now {
+            lane.zero = now + x as i64 * ticks;
+        }
+        // Phases 4-7: the pattern bytes.
+        let pattern = self.sprite_pattern(line, self.fetch_y);
+        if watch {
+            self.time = at(4);
+            self.ale(pattern);
+        }
+        self.time = at(5);
+        let lo = self.fetch(pattern);
+        self.lanes[slot].lo = self.lane_bits(slot, true, line, self.fetch_y, lo);
+        if watch {
+            self.time = at(6);
+            self.ale(pattern | 8);
+        }
+        self.time = at(7);
+        let hi = self.fetch(pattern | 8);
+        self.lanes[slot].hi = self.lane_bits(slot, true, line, self.fetch_y, hi);
+        // From phase 3 on, the bus holds secondary OAM at the (now still) index.
+        self.oam_bus = self.oam2[self.oam2_fetch & 31];
+        self.dot = first + 7;
     }
 
     /// Fork: dot_work's work on a dot `pixel_dot_ready` passed.
@@ -885,6 +988,10 @@ impl Ppu {
                 self.oam2_frozen = false;
             }
         }
+        #[cfg(feature = "ppu-ticks")]
+        let t0 = crate::ticks::now();
+        #[cfg(feature = "ppu-ticks")]
+        let _timer = Timer(t0, (last - first.max(65) + 1).max(0) as u64);
         let mut dot = first.max(65);
         while dot <= last {
             self.time = start + (dot - first + 1) as i64 * ticks;
@@ -902,6 +1009,26 @@ impl Ppu {
                 }
                 break;
             }
+            if dot & 1 != 0
+                && dot != 65
+                && dot < last
+                && self.eval_hold < 0
+                && !self.eval_done
+                && self.copying == 0
+                && self.events.is_empty()
+            {
+                // Turbo (step 8): the scan past sprites not on the line, a dot
+                // pair at a time (see `evaluate_skip`); it stops before a sprite
+                // in range, which the dots below then take.
+                let to = self.evaluate_skip(line, dot, last);
+                if to > dot {
+                    if (dot..to).contains(&255) {
+                        self.oam2_frozen = false;
+                    }
+                    dot = to;
+                    continue;
+                }
+            }
             if dot & 1 != 0 && dot != 65 && self.eval_hold < 0 {
                 // evaluate's odd arm.
                 self.oam_bus = self.oam[self.oam_addr as usize];
@@ -914,6 +1041,49 @@ impl Ppu {
             dot += 1;
         }
         self.time = start;
+    }
+
+    /// Turbo (step 8): `evaluate` on the dot pairs (odd `dot`, `dot + 1`), from
+    /// `dot` while the pair is inside `..=last`, whose sprite is not on the line,
+    /// with no hold, no copy, no event pending and evaluation not done (the caller
+    /// checked these for the first; a pair here changes none of them but
+    /// `eval_done`, tested each time). The odd dot reads OAM at the address to the
+    /// bus; the even dot finds it out of range: below 32 bytes of secondary OAM it
+    /// writes the byte there and steps to the next sprite, past them (the overflow
+    /// search) it puts secondary OAM's first byte on the bus and steps diagonally;
+    /// either way it notes the address it stepped from. A pair schedules nothing,
+    /// so nothing is due between. Returns the odd dot after the last pair taken
+    /// (`dot` when none).
+    fn evaluate_skip(&mut self, line: i32, dot: i32, last: i32) -> i32 {
+        let height = if self.ctrl & 0x20 != 0 { 16 } else { 8 };
+        let index = self.oam2_index;
+        let mut address = self.oam_addr;
+        let mut dot = dot;
+        while dot < last && !self.eval_done {
+            let value = self.oam[address as usize];
+            if Self::in_range(line, value, height) {
+                break;
+            }
+            self.step_from = address;
+            if index < 32 {
+                self.oam_bus = value;
+                self.oam2[index] = value;
+                address = address.wrapping_add(4) & 0xFC;
+                if address < 4 {
+                    self.eval_done = true;
+                }
+            } else {
+                self.oam_bus = self.oam2[0];
+                let n = ((address >> 2) + 1) & 0x3F;
+                address = (n << 2) | (address.wrapping_add(1) & 3);
+                if n == 0 {
+                    self.eval_done = true;
+                }
+            }
+            self.oam_addr = address;
+            dot += 2;
+        }
+        dot
     }
 
     /// Turbo (step 4): `evaluate` on dots `first..=last` (65 < first, 256 >= last)
@@ -2250,5 +2420,17 @@ pub fn palette_index(address: u16) -> usize {
         index & 0x0F
     } else {
         index
+    }
+}
+
+/// (Feature `ppu-ticks`.) Adds the time since its start to evaluate_span's
+/// region when dropped (the function has more than one way out).
+#[cfg(feature = "ppu-ticks")]
+struct Timer(u64, u64);
+
+#[cfg(feature = "ppu-ticks")]
+impl Drop for Timer {
+    fn drop(&mut self) {
+        crate::ticks::add(crate::ticks::EVALUATE, crate::ticks::now() - self.0, self.1);
     }
 }
