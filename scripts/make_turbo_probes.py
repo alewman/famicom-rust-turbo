@@ -124,6 +124,28 @@ counter of 4, which runs out a few quarter frames later. Each time round, a dela
 then a $4015 read (a sync point: the stretch ends there). No collection ROM stresses
 this: apu-skip-past-triangle and apu-skip-parity were caught only by three demos'
 sound (the Linux machine's gate of steps 5-6). Assembled by `assemble` below.
+
+turbo-mmc3-midframe-irq.nes (MMC3, mapper 4): the background from $0000, 8x8 sprites
+from $1000 (A12 rises once a line, at the sprite fetches), both on, NMI off. Each
+frame: wait for vblank ($2002), spin to about line 60 touching no PPU register,
+then write the IRQ latch (19), reload and enable ($C000, $C001, $E001), all
+mid-screen, and spin about 56 lines more, still touching no PPU register; the IRQ
+comes about 20 lines after the writes, and its handler acknowledges and disables
+it ($E000). A catch-up that keeps the time it must next see the PPU from
+before such a write (the IRQ then off, so no bound) sees the IRQ late: no
+collection ROM sets the IRQ up mid-screen with no PPU access after it.
+
+turbo-mmc3-8x16-irq.nes (MMC3): as turbo-mmc3-midframe-irq, but 8x16 sprites (the
+background at $0000), OAM loaded by DMA each vblank: 8 sprites on lines 100-115
+whose tiles alternate between the pattern tables (even $0000, odd $1000), the rest
+hidden (their dummy fetches, tile $FF, at $1000). On those lines A12 rises counted
+come 4 a line (slots 1, 3, 5, 7, each after a whole slot low), elsewhere one; the
+IRQ (set up about line 62, its latch 40-71, the next each frame, so it meets each
+alignment of rises and lines) lands among them. Once a frame, at a time that
+varies frame to frame (1-256 delay loops after about line 99), a $2002 read makes a
+catch-up mid-band, so the bound is also reckoned from inside a window.
+`a12_rise_bound`'s 4 a window for 8x16 sprites, and the window under way, are what
+this sees: a bound too late, and the IRQ is seen late.
 """
 
 from __future__ import annotations
@@ -250,6 +272,90 @@ def apu_quiet() -> bytes:
     return header + bytes(prg) + bytes(chr_rom)
 
 
+MMC3_MIDFRAME_IRQ_PROGRAM = (
+    [0x78, 0xD8, 0xA2, 0xFF, 0x9A]  # sei, cld, ldx #$FF, txs
+    + lda(0x00) + sta(0x2000) + sta(0x2001)  # NMI and rendering off
+    + sta(0xE000) + sta(0xA000)  # IRQ off; vertical mirroring
+    + lda(0x40) + sta(0x4017)  # the APU frame counter's IRQ off
+    + [0x2C, 0x02, 0x20, 0x10, 0xFB]  # two vblanks: bit $2002, bpl
+    + [0x2C, 0x02, 0x20, 0x10, 0xFB]
+    + lda(0x08) + sta(0x2000)  # background $0000, 8x8 sprites $1000
+    + lda(0x1E) + sta(0x2001)  # background and sprites on, left column too
+    + [0x58]  # cli
+    + [("label", "main"), 0x2C, 0x02, 0x20, 0x10, 0xFB]  # wait for vblank
+    + [0xA0, 0x07, 0xA2, 0x00]  # ldy #7, ldx #0: about 9,000 cycles
+    + [("label", "delay"), 0xCA, ("bne", "delay"), 0x88, ("bne", "delay")]
+    + lda(19) + sta(0xC000) + sta(0xC001) + sta(0xE001)  # latch, reload, enable
+    + [0xA0, 0x05]  # ldy #5: about 6,400 cycles, past the IRQ, no PPU access
+    + [("label", "after"), 0xCA, ("bne", "after"), 0x88, ("bne", "after")]
+    + [("jmp", "main")]
+    + [("label", "irq")] + sta(0xE000) + [0x40]  # acknowledge, disable; rti
+)
+
+
+def mmc3_midframe_irq() -> bytes:
+    code = assemble(MMC3_MIDFRAME_IRQ_PROGRAM)
+    # Assembled at $C000; placed at the start of the last 16 KiB (MMC3's fixed
+    # $C000-$FFFF in PRG mode 0: the second-last and last 8 KiB banks).
+    prg = bytearray(0x8000)
+    prg[0x4000 : 0x4000 + len(code)] = code
+    irq = 0xC000 + len(code) - 4  # sta $E000, rti
+    rti = 0xC000 + len(code) - 1
+    prg[0x7FFA:0x8000] = bytes([rti & 0xFF, rti >> 8, 0x00, 0xC0, irq & 0xFF, irq >> 8])
+    chr_rom = bytearray(0x2000)
+    header = b"NES\x1a" + bytes([2, 1, 0x40, 0x00]) + bytes(8)
+    return header + bytes(prg) + bytes(chr_rom)
+
+
+MMC3_8X16_IRQ_PROGRAM = (
+    [0x78, 0xD8, 0xA2, 0xFF, 0x9A]  # sei, cld, ldx #$FF, txs
+    + lda(0x00) + sta(0x2000) + sta(0x2001)  # NMI and rendering off
+    + sta(0xE000) + sta(0xA000)  # IRQ off; vertical mirroring
+    + lda(0x40) + sta(0x4017)  # the APU frame counter's IRQ off
+    + [0xA2, 0x00]  # ldx #0: the sprite table to $0200
+    + [("label", "copy"), 0xBD, 0x00, 0xD0, 0x9D, 0x00, 0x02, 0xE8, ("bne", "copy")]
+    + [0x2C, 0x02, 0x20, 0x10, 0xFB]  # two vblanks: bit $2002, bpl
+    + [0x2C, 0x02, 0x20, 0x10, 0xFB]
+    + lda(0x20) + sta(0x2000)  # background $0000, 8x16 sprites
+    + lda(0x1E) + sta(0x2001)  # background and sprites on, left column too
+    + [0x58]  # cli
+    + [("label", "main"), 0x2C, 0x02, 0x20, 0x10, 0xFB]  # wait for vblank
+    + lda(0x02) + sta(0x4014)  # OAM from $0200
+    + [0xA0, 0x07, 0xA2, 0x00]  # ldy #7, ldx #0: to about line 62
+    + [("label", "delay"), 0xCA, ("bne", "delay"), 0x88, ("bne", "delay")]
+    + [0xA5, 0x00, 0x29, 0x1F, 0x18, 0x69, 40]  # lda $00, and #$1F, clc, adc #40
+    + sta(0xC000) + sta(0xC001) + sta(0xE001)  # latch 40-71, reload, enable
+    + [0xE6, 0x00]  # inc $00: the next frame's latch
+    + [0xA0, 0x03, 0xA2, 0x00]  # ldy #3, ldx #0: to about line 99
+    + [("label", "band"), 0xCA, ("bne", "band"), 0x88, ("bne", "band")]
+    + [0xA5, 0x00, 0x49, 0x5A, 0xAA]  # lda $00, eor #$5A, tax: 1-256 times
+    + [("label", "vary"), 0xCA, ("bne", "vary")]  # 5 cycles a time: 0-11 lines
+    + [0x2C, 0x02, 0x20]  # bit $2002: a catch-up, at a dot that varies
+    + [0xA0, 0x04]  # ldy #4: past the IRQ, no PPU access
+    + [("label", "after"), 0xCA, ("bne", "after"), 0x88, ("bne", "after")]
+    + [("jmp", "main")]
+    + [("label", "irq")] + sta(0xE000) + [0x40]  # acknowledge, disable; rti
+)
+
+
+def mmc3_8x16_irq() -> bytes:
+    code = assemble(MMC3_8X16_IRQ_PROGRAM)
+    prg = bytearray(0x8000)
+    prg[0x4000 : 0x4000 + len(code)] = code
+    # The sprite table at $D000: 8 sprites with Y 99 (lines 100-115), tiles
+    # alternating 0, 1 (tables $0000, $1000), X 16 apart; the rest Y $FF.
+    table = bytearray(b"\xff" * 256)
+    for n in range(8):
+        table[4 * n : 4 * n + 4] = bytes([99, n & 1, 0, 16 + 24 * n])
+    prg[0x5000:0x5100] = table
+    irq = 0xC000 + len(code) - 4
+    rti = 0xC000 + len(code) - 1
+    prg[0x7FFA:0x8000] = bytes([rti & 0xFF, rti >> 8, 0x00, 0xC0, irq & 0xFF, irq >> 8])
+    chr_rom = bytearray(0x2000)
+    header = b"NES\x1a" + bytes([2, 1, 0x40, 0x00]) + bytes(8)
+    return header + bytes(prg) + bytes(chr_rom)
+
+
 def main() -> int:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "external/probes"
     out.mkdir(parents=True, exist_ok=True)
@@ -259,6 +365,10 @@ def main() -> int:
     print(out / "turbo-oam-read-late.nes")
     (out / "turbo-apu-quiet.nes").write_bytes(apu_quiet())
     print(out / "turbo-apu-quiet.nes")
+    (out / "turbo-mmc3-midframe-irq.nes").write_bytes(mmc3_midframe_irq())
+    print(out / "turbo-mmc3-midframe-irq.nes")
+    (out / "turbo-mmc3-8x16-irq.nes").write_bytes(mmc3_8x16_irq())
+    print(out / "turbo-mmc3-8x16-irq.nes")
     return 0
 
 

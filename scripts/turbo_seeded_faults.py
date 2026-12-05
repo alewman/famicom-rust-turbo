@@ -337,6 +337,60 @@ FAULTS = [
         "caught",
         "threads",
     ),
+    # Step 14: sprite evaluation's skip past sprites off the line (evaluate_skip).
+    (
+        "eval-skip-no-diagonal",
+        "src/ppu.rs",
+        "                address = (n << 2) | (address.wrapping_add(1) & 3);",
+        "                address = (n << 2) | (address & 3);",
+        "caught",
+    ),
+    (
+        "eval-skip-no-oam2-write",
+        "src/ppu.rs",
+        "                self.oam_bus = value;\n                self.oam2[index] = value;\n",
+        "                self.oam_bus = value;\n",
+        "caught",
+    ),
+    # Step 15: the IRQ's bound kept from before a write at $8000-$FFFF changed it
+    # (turbo-mmc3-midframe-irq), and the PPU's bound on A12's counted rises too
+    # late: one window, one rise's dot, 3 a window with 8x16 sprites, the window
+    # under way taken as spent (turbo-mmc3-8x16-irq).
+    (
+        "mmc3-due-before-write",
+        "src/board.rs",
+        "                // (turbo-mmc3-midframe-irq).\n                self.ppu_due = self.next_due();\n",
+        "                // (turbo-mmc3-midframe-irq).\n",
+        "caught",
+    ),
+    (
+        "a12-bound-window-late",
+        "src/ppu.rs",
+        "        let k = first + (rises - 1) / per_window;",
+        "        let k = first + rises / per_window;",
+        "caught",
+    ),
+    (
+        "a12-bound-rise-late",
+        "src/ppu.rs",
+        "        const RISE: i64 = 261;",
+        "        const RISE: i64 = 268;",
+        "caught",
+    ),
+    (
+        "a12-8x16-three-a-window",
+        "src/ppu.rs",
+        "            0x20 | 0x28 => 4,",
+        "            0x20 | 0x28 => 3,",
+        "caught",
+    ),
+    (
+        "a12-8x16-window-closed",
+        "src/ppu.rs",
+        "        let open = per_window > 1 && dot < LAST;",
+        "        let open = false;",
+        "caught",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",

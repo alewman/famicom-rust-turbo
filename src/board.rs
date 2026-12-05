@@ -615,7 +615,15 @@ impl Board {
     fn next_due(&self) -> i64 {
         let due = self.ppu.next_due();
         if self.cart_due {
-            due.min(self.ppu.cart.irq_quiet_until(self.ppu.time))
+            let mut quiet = self.ppu.cart.irq_quiet_until(self.ppu.time);
+            // Turbo (step 15): the PPU's bound on the same rises, when it has one;
+            // both are lower bounds, so the later holds.
+            if quiet != i64::MAX {
+                if let Some((rises, min_low)) = self.ppu.cart.irq_a12_rises() {
+                    quiet = quiet.max(self.ppu.a12_rise_bound(rises, min_low));
+                }
+            }
+            due.min(quiet)
         } else {
             due
         }
@@ -1022,6 +1030,10 @@ impl Board {
             self.refresh_chr_view();
             if self.cart_due {
                 self.cart_irq_seen = self.ppu.cart.irq();
+                // The write may have changed what bounds the IRQ (MMC3's latch,
+                // reload, enable): the time computed before it is stale
+                // (turbo-mmc3-midframe-irq).
+                self.ppu_due = self.next_due();
             }
         }
         self.end_cycle(frame);

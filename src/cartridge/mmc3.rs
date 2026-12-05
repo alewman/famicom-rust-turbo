@@ -274,6 +274,22 @@ impl Cartridge for Mmc3Board {
         };
         now + (rises - 1) * 2 * m.b.cpu_cycle_ticks
     }
+    // Turbo: the rises as irq_quiet_until counts them. A rise counts when it comes
+    // at or after a12_ready = (the fall's M2 cycle + A12_LOW_FALLS) cycles, so
+    // after a low of at least (A12_LOW_FALLS - 1) cycles and a tick; a shorter one
+    // never counts.
+    fn irq_a12_rises(&self) -> Option<(i64, i64)> {
+        let m = &self.m;
+        if m.irq || !m.irq_enabled {
+            return None;
+        }
+        let rises = if m.counter == 0 || m.reload {
+            m.latch as i64 + 1
+        } else {
+            m.counter as i64
+        };
+        Some((rises, (A12_LOW_FALLS - 1) * m.b.cpu_cycle_ticks + 1))
+    }
     // Turbo: its $8000-$FFFF reads are base_cpu_read's lookup (no read hook);
     // the pages change only on writes, after which the board takes them again.
     fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {

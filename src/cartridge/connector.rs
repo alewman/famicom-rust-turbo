@@ -102,6 +102,15 @@ pub trait Cartridge: crate::state::Snapshot {
     fn irq_quiet_until(&self, _now: i64) -> i64 {
         i64::MIN
     }
+    /// (Turbo, with `ppu_deferrable`.) When only counted rises of PPU A12 can
+    /// change `irq()`: how many (the k-th may change it, none before can), and the
+    /// shortest time A12 must have been low before a rise for it to count (a rise
+    /// after a shorter low is not counted). The PPU, which knows when its fetches
+    /// can put A12 high, may then bound `irq_quiet_until` better
+    /// (`Ppu::a12_rise_bound`). None unless a board is checked and says so.
+    fn irq_a12_rises(&self) -> Option<(i64, i64)> {
+        None
+    }
     /// (Turbo.) `irq()` is false for good: the board has no IRQ source, so the
     /// board need not ask every cycle. False unless a board is checked and says so.
     fn irq_never(&self) -> bool {

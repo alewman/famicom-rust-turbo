@@ -363,6 +363,78 @@ impl Ppu {
         due
     }
 
+    /// Turbo (step 15): a time before which the `rises`-th counted rise of A12 from
+    /// now cannot come, if a rise counts only after A12 was low at least
+    /// `min_low` ticks (`Cartridge::irq_a12_rises`) and nothing reaches the PPU
+    /// meanwhile; `i64::MIN` (no bound) unless it is in the one arrangement this
+    /// knows. That is rendering on and settled (no event pending, no wake, fade,
+    /// darkness or OAM corruption, no octal address) and the background's patterns
+    /// at $0000, with 8x8 sprites' at $1000 or 8x16 sprites. Then every fetch and
+    /// address latch has A12 low but the sprite pattern ones, phases 4-7 of the 8
+    /// slots at dots 257-320 of a rendering line (lines 0-239 and the pre-render
+    /// line), and so no counted rise comes before such a window's dot 261. Inside
+    /// the window, between two slots whose patterns both have A12 high, it is low
+    /// for 4 dots, too short to count when 4 dots are under `min_low`: with 8x8
+    /// sprites every slot's is high ($1000), so a window holds at most one counted
+    /// rise; with 8x16 a slot's tile picks the table, and a counted rise after the
+    /// first needs a whole slot low before it, so at most 4 (slots 0, 2, 4, 6). The
+    /// k-th counted rise is then no earlier than dot 261 of window (k - 1) / that
+    /// from the first whose dot 261 is still to run; the time is reckoned as
+    /// `next_due` does (a dot in hand, one for each odd frame's skipped dot, plus
+    /// one more frame's).
+    pub fn a12_rise_bound(&self, rises: i64, min_low: i64) -> i64 {
+        const RISE: i64 = 261;
+        // Slot 7's first pattern latch: the last a window's counted rise can be at.
+        const LAST: i64 = 317;
+        if rises < 1
+            || !self.events.is_empty()
+            || self.octal.is_some()
+            || !self.on
+            || self.waking
+            || self.fading != 0
+            || self.dark
+            || self.oam_corrupt.is_some()
+            || 4 * self.dot_ticks >= min_low
+        {
+            return i64::MIN;
+        }
+        let per_window = match self.ctrl & 0x38 {
+            0x08 => 1,
+            0x20 | 0x28 => 4,
+            _ => return i64::MIN,
+        };
+        let height = HEIGHT as i64;
+        let windows = height + 1; // lines 0-239 and the pre-render line
+        let prerender = self.prerender_line as i64;
+        let lines = self.timing.lines as i64;
+        let (line, dot) = (self.line as i64, self.dot as i64);
+        // The first window (counted 0-239 for those lines, 240 the pre-render
+        // line, 241 the next frame's line 0) that may still hold a counted rise:
+        // the first whose dot 261 is still to run, or with 8x16 sprites the one
+        // under way until slot 7's first latch (dot 317) has run, its rises taken
+        // as all still to come. (Its dot 261 is then past: a bound before now,
+        // so the PPU is caught up at once.)
+        let open = per_window > 1 && dot < LAST;
+        let first = if line < height {
+            if dot < RISE || open {
+                line
+            } else {
+                line + 1
+            }
+        } else if line < prerender || dot < RISE || open {
+            height
+        } else {
+            windows
+        };
+        let k = first + (rises - 1) / per_window;
+        let (frames, index) = (k / windows, k % windows);
+        let target = if index < height { index } else { prerender };
+        let ahead_lines = frames * lines + target - line;
+        let skips = (line + ahead_lines) / lines + 1;
+        let ahead = ahead_lines * DOTS as i64 + RISE - dot - skips;
+        self.time + (ahead - 3) * self.dot_ticks
+    }
+
     pub fn run_to(&mut self, time: i64) {
         let ticks = self.dot_ticks;
         #[cfg(feature = "ppu-ticks")]
@@ -619,7 +691,7 @@ impl Ppu {
         let ticks = self.dot_ticks;
         let mut dot = first;
         while dot <= last {
-            // Turbo (step 8): a whole slot after the first (dots 265-320), at once.
+            // Turbo (step 14): a whole slot after the first (dots 265-320), at once.
             if dot > 257 && dot <= 313 && (dot - 257) & 7 == 0 && dot + 7 <= last {
                 self.sprite_slot(line, dot);
                 dot += 8;
@@ -635,7 +707,7 @@ impl Ppu {
         }
     }
 
-    /// Turbo (step 8): the 8 dots of sprite slot `(first - 257) / 8` (1-7) of a
+    /// Turbo (step 14): the 8 dots of sprite slot `(first - 257) / 8` (1-7) of a
     /// visible line, `first` its phase 0, as `sprite_span` would do them one by
     /// one: each dot clears the OAM address and runs `sprite_fetch`. Nothing in
     /// these dots changes `v`, `oam2_frozen`, `ctrl` or `watch`, so they are read
@@ -1017,7 +1089,7 @@ impl Ppu {
                 && self.copying == 0
                 && self.events.is_empty()
             {
-                // Turbo (step 8): the scan past sprites not on the line, a dot
+                // Turbo (step 14): the scan past sprites not on the line, a dot
                 // pair at a time (see `evaluate_skip`); it stops before a sprite
                 // in range, which the dots below then take.
                 let to = self.evaluate_skip(line, dot, last);
@@ -1043,7 +1115,7 @@ impl Ppu {
         self.time = start;
     }
 
-    /// Turbo (step 8): `evaluate` on the dot pairs (odd `dot`, `dot + 1`), from
+    /// Turbo (step 14): `evaluate` on the dot pairs (odd `dot`, `dot + 1`), from
     /// `dot` while the pair is inside `..=last`, whose sprite is not on the line,
     /// with no hold, no copy, no event pending and evaluation not done (the caller
     /// checked these for the first; a pair here changes none of them but
