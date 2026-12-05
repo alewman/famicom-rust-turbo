@@ -290,6 +290,18 @@ impl Cartridge for Mmc3Board {
         };
         Some((rises, (A12_LOW_FALLS - 1) * m.b.cpu_cycle_ticks + 1))
     }
+    // Turbo (step 16): base_ppu_address acts only when A12 changes (a rise
+    // clocks the counter if ready, a fall notes when the next is), so a latch at
+    // the level it has is nothing.
+    fn a12_edges_only(&self) -> Option<u8> {
+        Some(self.m.a12)
+    }
+    // Turbo (step 16): the PPU side is the base class's (base_ciram_a10,
+    // base_ppu_read), its banks and mirroring changed only by writes at
+    // $8000-$FFFF, after which the board retakes the view.
+    fn chr_view(&self) -> Option<crate::cartridge::banked::ChrView> {
+        Some(self.m.b.chr_view())
+    }
     // Turbo: its $8000-$FFFF reads are base_cpu_read's lookup (no read hook);
     // the pages change only on writes, after which the board takes them again.
     fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {

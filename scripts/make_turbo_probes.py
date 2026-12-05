@@ -146,6 +146,18 @@ varies frame to frame (1-256 delay loops after about line 99), a $2002 read make
 catch-up mid-band, so the bound is also reckoned from inside a window.
 `a12_rise_bound`'s 4 a window for 8x16 sprites, and the window under way, are what
 this sees: a bound too late, and the IRQ is seen late.
+
+turbo-mmc3-bg-switch.nes (MMC3): the background's patterns at $1000, 8x8 sprites' at
+$0000, so A12 rises at the background's pattern fetches (counted once a line, after
+the sprite fetches' long low). The IRQ (latch 60) is set up in vblank; each frame,
+at a time that varies (1-256 delay loops after about line 35), $2000 switches the
+background to $0000 (no A12 rise at all then), and about 60 dots later back to
+$1000. The switch lands with A12 high or low as it falls; the first pattern fetch
+after the switch back is a counted rise, often before the sprite fetches (dot 257)
+would have told the board of a fall it was not told. The PPU's skipping of address latches at
+A12's level (`a12_level`, step 16) must see the level the board saw: taking the
+background at $1000 or A12 high as nothing to tell, the rise is missed and the
+IRQ comes a line late.
 """
 
 from __future__ import annotations
@@ -356,6 +368,46 @@ def mmc3_8x16_irq() -> bytes:
     return header + bytes(prg) + bytes(chr_rom)
 
 
+MMC3_BG_SWITCH_PROGRAM = (
+    [0x78, 0xD8, 0xA2, 0xFF, 0x9A]  # sei, cld, ldx #$FF, txs
+    + lda(0x00) + sta(0x2000) + sta(0x2001)  # NMI and rendering off
+    + sta(0xE000) + sta(0xA000)  # IRQ off; vertical mirroring
+    + lda(0x40) + sta(0x4017)  # the APU frame counter's IRQ off
+    + [0x2C, 0x02, 0x20, 0x10, 0xFB]  # two vblanks: bit $2002, bpl
+    + [0x2C, 0x02, 0x20, 0x10, 0xFB]
+    + lda(0x10) + sta(0x2000)  # background $1000, 8x8 sprites $0000
+    + lda(0x1E) + sta(0x2001)  # background and sprites on, left column too
+    + [0x58]  # cli
+    + [("label", "main"), 0x2C, 0x02, 0x20, 0x10, 0xFB]  # wait for vblank
+    + lda(60) + sta(0xC000) + sta(0xC001) + sta(0xE001)  # latch, reload, enable
+    + [0xA0, 0x05, 0xA2, 0x00]  # ldy #5, ldx #0: to about line 35
+    + [("label", "delay"), 0xCA, ("bne", "delay"), 0x88, ("bne", "delay")]
+    + [0xA5, 0x00, 0x49, 0x5A, 0xAA]  # lda $00, eor #$5A, tax: 1-256 times
+    + [("label", "vary"), 0xCA, ("bne", "vary")]  # 5 cycles a time: 0-11 lines
+    + [0xE6, 0x00]  # inc $00
+    + lda(0x00) + sta(0x2000)  # the background to $0000
+    + [0xA2, 0x04]  # ldx #4: about 60 dots, often still before the line's dot 257
+    + [("label", "low"), 0xCA, ("bne", "low")]
+    + lda(0x10) + sta(0x2000)  # back to $1000
+    + [0xA0, 0x04]  # ldy #4: past the IRQ, no PPU access
+    + [("label", "after"), 0xCA, ("bne", "after"), 0x88, ("bne", "after")]
+    + [("jmp", "main")]
+    + [("label", "irq")] + sta(0xE000) + [0x40]  # acknowledge, disable; rti
+)
+
+
+def mmc3_bg_switch() -> bytes:
+    code = assemble(MMC3_BG_SWITCH_PROGRAM)
+    prg = bytearray(0x8000)
+    prg[0x4000 : 0x4000 + len(code)] = code
+    irq = 0xC000 + len(code) - 4
+    rti = 0xC000 + len(code) - 1
+    prg[0x7FFA:0x8000] = bytes([rti & 0xFF, rti >> 8, 0x00, 0xC0, irq & 0xFF, irq >> 8])
+    chr_rom = bytearray(0x2000)
+    header = b"NES\x1a" + bytes([2, 1, 0x40, 0x00]) + bytes(8)
+    return header + bytes(prg) + bytes(chr_rom)
+
+
 def main() -> int:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "external/probes"
     out.mkdir(parents=True, exist_ok=True)
@@ -369,6 +421,8 @@ def main() -> int:
     print(out / "turbo-mmc3-midframe-irq.nes")
     (out / "turbo-mmc3-8x16-irq.nes").write_bytes(mmc3_8x16_irq())
     print(out / "turbo-mmc3-8x16-irq.nes")
+    (out / "turbo-mmc3-bg-switch.nes").write_bytes(mmc3_bg_switch())
+    print(out / "turbo-mmc3-bg-switch.nes")
     return 0
 
 

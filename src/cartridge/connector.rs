@@ -111,6 +111,13 @@ pub trait Cartridge: crate::state::Snapshot {
     fn irq_a12_rises(&self) -> Option<(i64, i64)> {
         None
     }
+    /// (Turbo.) Some(A12's level as the board last saw it) when `ppu_address`
+    /// reacts only to a change of A12's level: an address latch with A12 as it
+    /// was does nothing (whatever else its address or time), so the PPU need not
+    /// make it (`Ppu::a12_level`). None unless a board is checked and says so.
+    fn a12_edges_only(&self) -> Option<u8> {
+        None
+    }
     /// (Turbo.) `irq()` is false for good: the board has no IRQ source, so the
     /// board need not ask every cycle. False unless a board is checked and says so.
     fn irq_never(&self) -> bool {

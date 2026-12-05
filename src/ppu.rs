@@ -95,6 +95,13 @@ pub struct Ppu {
     /// catch-up run; the board keeps it current). Not state: a cache.
     #[serde(skip)]
     pub chr_view: Option<crate::cartridge::banked::ChrView>,
+    /// (Turbo, step 16.) While Some, A12's level as the cartridge last saw it, for
+    /// a board whose address latches act only on a change of it
+    /// (`Cartridge::a12_edges_only`): `ale` skips those at that level. Set by the
+    /// board for a catch-up run (all latches go through `ale` meanwhile). Not
+    /// state: a cache.
+    #[serde(skip)]
+    pub a12_level: Option<u8>,
     pub prerender_line: i32,
     pub dot_ticks: i64,
     #[serde(with = "serde_big_array::BigArray")]
@@ -191,6 +198,7 @@ impl Ppu {
             timing,
             cart,
             chr_view: None,
+            a12_level: None,
             ciram: [0; 0x800],
             palette: [0; 0x20],
             oam: [0; 0x100],
@@ -873,10 +881,15 @@ impl Ppu {
                     // no octal address or buffer refill is pending (both come only
                     // from register accesses, never mid-span, and the first fetch
                     // spends them): CIRAM for the nametable and attribute bytes,
-                    // the two pattern bytes from one window.
+                    // the two pattern bytes from one window. (Turbo, step 16:
+                    // also for a board that watches A12 only for its changes,
+                    // `a12_level`, when it is low and the background's patterns
+                    // are at $0000: the four latches all have A12 low, so none
+                    // would do anything.)
                     Some(view)
                         if view.ciram_nametables()
-                            && !self.watch
+                            && (!self.watch
+                                || (self.a12_level == Some(0) && self.ctrl & 0x10 == 0))
                             && self.octal.is_none()
                             && !self.refill_from_fetch =>
                     {
@@ -1799,6 +1812,13 @@ impl Ppu {
     // -- the PPU bus -------------------------------------------------------
 
     fn ale(&mut self, address: u16) {
+        if let Some(level) = self.a12_level {
+            let a12 = ((address >> 12) & 1) as u8;
+            if a12 == level {
+                return;
+            }
+            self.a12_level = Some(a12);
+        }
         let time = self.time;
         self.cart.ppu_address(address, time);
     }

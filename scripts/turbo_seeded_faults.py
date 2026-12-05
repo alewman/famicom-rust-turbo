@@ -391,6 +391,30 @@ FAULTS = [
         "        let open = false;",
         "caught",
     ),
+    # Step 16: MMC3 through the CHR view, its address latches at A12's level
+    # skipped: the level not kept, the view's tiles with the background at $1000
+    # or A12 high (turbo-mmc3-bg-switch).
+    (
+        "a12-level-not-kept",
+        "src/ppu.rs",
+        "            self.a12_level = Some(a12);\n",
+        "",
+        "caught",
+    ),
+    (
+        "a12-view-tile-bg-1000",
+        "src/ppu.rs",
+        "                                || (self.a12_level == Some(0) && self.ctrl & 0x10 == 0))",
+        "                                || self.a12_level == Some(0))",
+        "caught",
+    ),
+    (
+        "a12-view-tile-a12-high",
+        "src/ppu.rs",
+        "                                || (self.a12_level == Some(0) && self.ctrl & 0x10 == 0))",
+        "                                || (self.a12_level.is_some() && self.ctrl & 0x10 == 0))",
+        "caught",
+    ),
     (
         "internal-status-bit",
         "src/ppu.rs",

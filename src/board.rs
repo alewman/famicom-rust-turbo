@@ -328,6 +328,11 @@ impl Board {
         self.prg_direct = self.catch_up && !self.prg_rom.is_empty();
         self.refresh_prg_pages();
         self.refresh_chr_view();
+        self.ppu.a12_level = if self.catch_up {
+            self.ppu.cart.a12_edges_only()
+        } else {
+            None
+        };
         self.ppu_seen();
         self.put = self.apu.put;
         self.apu_seen();
@@ -568,6 +573,7 @@ impl Board {
         self.ppu_due = i64::MIN;
         self.prg_direct = false;
         self.ppu.chr_view = None;
+        self.ppu.a12_level = None;
     }
 
     /// The cycle's PPU work for an access that does not touch the PPU: run it
