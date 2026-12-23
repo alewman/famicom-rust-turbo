@@ -389,11 +389,13 @@ impl Ppu {
     /// k-th counted rise is then no earlier than dot 261 of window (k - 1) / that
     /// from the first whose dot 261 is still to run; the time is reckoned as
     /// `next_due` does (a dot in hand, one for each odd frame's skipped dot, plus
-    /// one more frame's).
+    /// one more frame's). The window under way still counts until slot 7's second
+    /// latch: A12 may have been low until now with 8x8 sprites too.
     pub fn a12_rise_bound(&self, rises: i64, min_low: i64) -> i64 {
         const RISE: i64 = 261;
-        // Slot 7's first pattern latch: the last a window's counted rise can be at.
-        const LAST: i64 = 317;
+        // Slot 7's second pattern latch: the last a window's counted rise can be at
+        // (its first is at dot 317; $2000 may move the patterns to $1000 between).
+        const LAST: i64 = 319;
         if rises < 1
             || !self.events.is_empty()
             || self.octal.is_some()
@@ -418,11 +420,14 @@ impl Ppu {
         let (line, dot) = (self.line as i64, self.dot as i64);
         // The first window (counted 0-239 for those lines, 240 the pre-render
         // line, 241 the next frame's line 0) that may still hold a counted rise:
-        // the first whose dot 261 is still to run, or with 8x16 sprites the one
-        // under way until slot 7's first latch (dot 317) has run, its rises taken
-        // as all still to come. (Its dot 261 is then past: a bound before now,
+        // the first whose dot 261 is still to run, or the one under way until slot
+        // 7's second latch (dot 319) has run, its rises taken as all still to come:
+        // with 8x8 sprites too, whose one counted rise need not have been at dot
+        // 261 when A12 was low until now (sprites' patterns moved to $1000, or
+        // rendering turned on, inside the window: turbo-mmc3-window-switch and
+        // turbo-mmc3-window-wake). (Its dot 261 is then past: a bound before now,
         // so the PPU is caught up at once.)
-        let open = per_window > 1 && dot < LAST;
+        let open = dot < LAST;
         let first = if line < height {
             if dot < RISE || open {
                 line

@@ -158,6 +158,16 @@ would have told the board of a fall it was not told. The PPU's skipping of addre
 A12's level (`a12_level`, step 16) must see the level the board saw: taking the
 background at $1000 or A12 high as nothing to tell, the rise is missed and the
 IRQ comes a line late.
+
+turbo-mmc3-window-switch.nes and turbo-mmc3-window-wake.nes (MMC3): 8x8 sprites, the
+background at $0000, the IRQ's latch 0 so that the next counted rise of A12 is the IRQ.
+Until a time that varies (1-256 delay loops after about line 35) A12 stays low: the
+sprites' patterns are at $0000 too (switch), or rendering is off (wake). Then $2000
+moves the sprites to $1000, or $2001 turns rendering on, with no PPU access after it.
+When that falls inside the sprite fetches (dots 261-319) the rise is in the window
+under way, at a slot after the first, or at slot 7's second latch: a bound that takes an
+8x8 window's one rise to be past after dot 261 has the IRQ a line late. The handler
+turns the emphasis on, so the picture shows when it ran.
 """
 
 from __future__ import annotations
@@ -408,6 +418,43 @@ def mmc3_bg_switch() -> bytes:
     return header + bytes(prg) + bytes(chr_rom)
 
 
+def mmc3_window(wake: bool) -> bytes:
+    if wake:  # sprites at $1000 with rendering off, then on
+        low, high = lda(0x08) + sta(0x2000) + lda(0x00) + sta(0x2001), lda(0x1E) + sta(0x2001)
+    else:  # rendering on with the sprites at $0000, then at $1000
+        low, high = lda(0x00) + sta(0x2000) + lda(0x1E) + sta(0x2001), lda(0x08) + sta(0x2000)
+    code = assemble(
+        [0x78, 0xD8, 0xA2, 0xFF, 0x9A]  # sei, cld, ldx #$FF, txs
+        + lda(0x00) + sta(0x2000) + sta(0x2001)  # NMI and rendering off
+        + sta(0xE000) + sta(0xA000)  # IRQ off; vertical mirroring
+        + lda(0x40) + sta(0x4017)  # the APU frame counter's IRQ off
+        + [0x2C, 0x02, 0x20, 0x10, 0xFB]  # two vblanks: bit $2002, bpl
+        + [0x2C, 0x02, 0x20, 0x10, 0xFB]
+        + [0x58]  # cli
+        + [("label", "main"), 0x2C, 0x02, 0x20, 0x10, 0xFB]  # wait for vblank
+        + low
+        + lda(0x00) + sta(0xC000) + sta(0xC001) + sta(0xE001)  # latch 0, reload, enable
+        + [0xA0, 0x05, 0xA2, 0x00]  # ldy #5, ldx #0: to about line 35
+        + [("label", "delay"), 0xCA, ("bne", "delay"), 0x88, ("bne", "delay")]
+        + [0xA5, 0x00, 0x49, 0x5A, 0xAA]  # lda $00, eor #$5A, tax: 1-256 times
+        + [("label", "vary"), 0xCA, ("bne", "vary")]  # 5 cycles a time: 0-11 lines
+        + [0xE6, 0x00]  # inc $00
+        + high
+        + [0xA0, 0x05]  # ldy #5: past the IRQ, no PPU access
+        + [("label", "after"), 0xCA, ("bne", "after"), 0x88, ("bne", "after")]
+        + [("jmp", "main")]
+        + [("label", "irq")] + sta(0xE000) + lda(0xFF) + sta(0x2001) + [0x40]
+    )
+    prg = bytearray(0x8000)
+    prg[0x4000 : 0x4000 + len(code)] = code
+    irq = 0xC000 + len(code) - 9
+    rti = 0xC000 + len(code) - 1
+    prg[0x7FFA:0x8000] = bytes([rti & 0xFF, rti >> 8, 0x00, 0xC0, irq & 0xFF, irq >> 8])
+    chr_rom = bytes((i * 37) & 0xFF for i in range(0x2000))
+    header = b"NES\x1a" + bytes([2, 1, 0x40, 0x00]) + bytes(8)
+    return header + bytes(prg) + chr_rom
+
+
 def main() -> int:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "external/probes"
     out.mkdir(parents=True, exist_ok=True)
@@ -423,6 +470,10 @@ def main() -> int:
     print(out / "turbo-mmc3-8x16-irq.nes")
     (out / "turbo-mmc3-bg-switch.nes").write_bytes(mmc3_bg_switch())
     print(out / "turbo-mmc3-bg-switch.nes")
+    (out / "turbo-mmc3-window-switch.nes").write_bytes(mmc3_window(wake=False))
+    print(out / "turbo-mmc3-window-switch.nes")
+    (out / "turbo-mmc3-window-wake.nes").write_bytes(mmc3_window(wake=True))
+    print(out / "turbo-mmc3-window-wake.nes")
     return 0
 
 

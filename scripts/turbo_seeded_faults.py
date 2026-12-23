@@ -387,8 +387,24 @@ FAULTS = [
     (
         "a12-8x16-window-closed",
         "src/ppu.rs",
-        "        let open = per_window > 1 && dot < LAST;",
+        "        let open = dot < LAST;",
         "        let open = false;",
+        "caught",
+    ),
+    # The same with 8x8 sprites only, and slot 7's second latch forgotten
+    # (turbo-mmc3-window-switch, turbo-mmc3-window-wake).
+    (
+        "a12-8x8-window-closed",
+        "src/ppu.rs",
+        "        let open = dot < LAST;",
+        "        let open = per_window > 1 && dot < LAST;",
+        "caught",
+    ),
+    (
+        "a12-window-second-latch",
+        "src/ppu.rs",
+        "        const LAST: i64 = 319;",
+        "        const LAST: i64 = 317;",
         "caught",
     ),
     # Step 16: MMC3 through the CHR view, its address latches at A12's level

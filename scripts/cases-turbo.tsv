@@ -93,3 +93,5 @@ turbo-probes/turbo-apu-quiet	600	$PROBES/turbo-apu-quiet.nes
 turbo-probes/turbo-mmc3-midframe-irq	600	$PROBES/turbo-mmc3-midframe-irq.nes
 turbo-probes/turbo-mmc3-8x16-irq	600	$PROBES/turbo-mmc3-8x16-irq.nes
 turbo-probes/turbo-mmc3-bg-switch	600	$PROBES/turbo-mmc3-bg-switch.nes
+turbo-probes/turbo-mmc3-window-switch	600	$PROBES/turbo-mmc3-window-switch.nes
+turbo-probes/turbo-mmc3-window-wake	600	$PROBES/turbo-mmc3-window-wake.nes
