@@ -48,11 +48,19 @@ FAULTS = [
         "        if dot == 2 {\n            if line == self.timing.vblank_line {",
         "caught",
     ),
+    # (Pixel 254 is drawn by the runs of whole tiles since step 18, pixel 255 by its dot.)
     (
         "sprite0-right-edge",
         "src/ppu.rs",
+        "                        if bg != 0 && sprite & IS_SPRITE0 != 0 {\n",
+        "                        if bg != 0 && sprite & IS_SPRITE0 != 0 && x0 + p != 254 {\n",
+        "caught",
+    ),
+    (
+        "sprite0-at-255",
+        "src/ppu.rs",
         "if bg != 0 && sprite & IS_SPRITE0 != 0 && x != 255 {",
-        "if bg != 0 && sprite & IS_SPRITE0 != 0 && x < 254 {",
+        "if bg != 0 && sprite & IS_SPRITE0 != 0 {",
         "caught",
     ),
     (
