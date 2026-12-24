@@ -102,7 +102,10 @@ pub struct Board {
     /// directly while `prg_direct` (catch-up on, the board passive).
     prg_rom: Vec<u8>,
     prg_pages: [usize; 4],
-    prg_direct: bool,
+    /// The end of the addresses from $8000 read so: 0, all ($10000), or $FFFA for a late board.
+    prg_end: u32,
+    /// (Turbo, step 28.) A late board's run (`Cartridge::late_begin`).
+    late: bool,
     /// (Turbo.) Moved on by every CPU cycle that is more than a read of RAM or of the
     /// PRG copy: a write, any other read, a stall (`idle_loop`).
     pub(crate) marks: u32,
@@ -191,9 +194,10 @@ impl Board {
             cartridge.connect_audio();
         }
         let cart_irq = !cartridge.irq_never();
-        let (prg_rom, prg_pages) = match cartridge.prg_rom_pages() {
-            Some((rom, pages)) => (rom.to_vec(), pages),
-            None => (Vec::new(), [0; 4]),
+        let (prg_rom, prg_pages) = match (cartridge.prg_rom_pages(), cartridge.prg_rom_all()) {
+            (Some((rom, pages)), _) => (rom.to_vec(), pages),
+            (None, Some(rom)) => (rom.to_vec(), [0; 4]),
+            (None, None) => (Vec::new(), [0; 4]),
         };
         let mut ppu = Ppu::new(timing.clone(), cartridge, machine.ppu_latch_decay_seconds);
         ppu.palette = power.palette;
@@ -276,7 +280,8 @@ impl Board {
             cart_irq_seen: false,
             prg_rom,
             prg_pages,
-            prg_direct: false,
+            prg_end: 0,
+            late: false,
             marks: 0,
             status_seen: 0x80,
             status_polls: 0,
@@ -335,21 +340,26 @@ impl Board {
     pub fn begin_catch_up(&mut self, end: i64, frame: u64) {
         (self.run_end, self.run_frame) = (end, frame);
         let passive = self.ppu.cart.ppu_passive();
-        self.catch_up = (passive || self.ppu.cart.ppu_deferrable())
-            && self.expansion.is_none()
+        let deferrable = self.ppu.cart.ppu_deferrable();
+        let alone = self.expansion.is_none()
             && self.vs.is_none()
             && self.auto_disk.is_none()
             && self
                 .pads
                 .iter_mut()
                 .all(|pad| pad.as_any_mut().is::<StandardController>());
+        self.late = alone && !passive && !deferrable && self.ppu.cart.late_begin(self.t);
+        self.catch_up = alone && (passive || deferrable || self.late);
+        self.ppu.tell_time = self.late;
+        if self.late && self.route_audio {
+            self.apu.expansion = self.ppu.cart.expansion();
+        }
         self.cart_due = self.catch_up && !passive;
         self.ppu_due = if self.catch_up {
             self.next_due()
         } else {
             i64::MIN
         };
-        self.prg_direct = self.catch_up && !self.prg_rom.is_empty();
         self.refresh_prg_pages();
         self.refresh_chr_view();
         self.ppu.a12_level = if self.catch_up {
@@ -363,7 +373,9 @@ impl Board {
         self.apu_pending = 0;
         let t = self.t;
         self.apu_reschedule(t);
-        self.plain = self.catch_up && !self.counts_m2 && !self.snoop_reads && !self.route_audio;
+        self.plain = self.catch_up
+            && !self.snoop_reads
+            && (self.late || (!self.counts_m2 && !self.route_audio));
         // The first cycle finds out.
         self.plain_until = i64::MIN;
         self.ram_writes_pass = self.ppu.cart.ram_writes_pass();
@@ -393,7 +405,7 @@ impl Board {
                 }
             }
             if self.threads_on {
-                self.apu_offload = !self.route_audio;
+                self.apu_offload = !self.route_audio || self.late;
                 self.apu_given_at_flush = 0;
                 if let Some(worker) = &mut self.worker {
                     worker.start(&mut self.ppu, &mut self.apu);
@@ -562,9 +574,12 @@ impl Board {
     /// change only on such writes).
     #[inline(always)]
     fn refresh_prg_pages(&mut self) {
-        if self.prg_direct {
+        self.prg_end = 0;
+        if self.catch_up && !self.prg_rom.is_empty() {
+            // (None: a late board with RAM in a window now.)
             if let Some((_, pages)) = self.ppu.cart.prg_rom_pages() {
                 self.prg_pages = pages;
+                self.prg_end = if self.late { 0xFFFA } else { 0x10000 };
             }
         }
     }
@@ -582,6 +597,12 @@ impl Board {
     /// The PPU caught up to the last cycle and catch-up off: what every caller
     /// sees after a run call is what running the PPU every cycle leaves.
     pub fn end_catch_up(&mut self) {
+        self.end_catch_up_at(self.t);
+    }
+
+    /// `end_catch_up`; the last cycle that is wholly over ended at `done` (a late board's
+    /// run may have to end inside one).
+    fn end_catch_up_at(&mut self, done: i64) {
         #[cfg(feature = "threads")]
         if self.threads_on {
             if let Some(worker) = &mut self.worker {
@@ -599,7 +620,12 @@ impl Board {
         self.catch_up = false;
         self.cart_due = false;
         self.ppu_due = i64::MIN;
-        self.prg_direct = false;
+        self.prg_end = 0;
+        if self.late {
+            self.late = false;
+            self.ppu.tell_time = false;
+            self.ppu.cart.late_end(done);
+        }
         self.ppu.chr_view = None;
         self.ppu.a12_level = None;
     }
@@ -733,7 +759,7 @@ impl Board {
     fn begin_cycle(&mut self, address: u16, reading: bool) -> i64 {
         let t = self.t + self.cycle_ticks;
         self.t = t;
-        if self.route_audio {
+        if self.route_audio && !self.late {
             self.apu.expansion = self.ppu.cart.expansion();
         }
         #[cfg(feature = "ablation")]
@@ -806,7 +832,7 @@ impl Board {
     /// M2 falls: the cartridge's cycle count, then /IRQ and /NMI as the CPU samples them.
     #[inline(always)]
     fn end_cycle(&mut self, frame: &mut Frame) {
-        if self.counts_m2 {
+        if self.counts_m2 && !self.late {
             let t = self.t;
             self.ppu.cart.m2(t);
         }
@@ -850,7 +876,7 @@ impl Board {
         // (Step 26: all of that is `plain_until`.)
         let t = self.t + self.cycle_ticks;
         if t <= self.plain_until
-            && (address < 0x2000 || (address >= 0x8000 && self.prg_direct))
+            && (address < 0x2000 || (address >= 0x8000 && (address as u32) < self.prg_end))
         {
             self.opcode_read = false;
             self.t = t;
@@ -900,7 +926,7 @@ impl Board {
         }
         let a = pc as usize;
         // The three bytes as the plain path reads them, all in RAM or all in PRG.
-        if !(a <= 0x1FFD || ((0x8000..=0xFFFD).contains(&a) && self.prg_direct)) {
+        if !(a <= 0x1FFD || (a >= 0x8000 && a as u32 + 2 < self.prg_end)) {
             return 0;
         }
         let read = |board: &Board, a: usize| {
@@ -1124,7 +1150,7 @@ impl Board {
         // (A cartridge that sees every read must see these.)
         let status =
             (0x2000..0x4000).contains(&address) && address & 7 == 2 && !self.snoop_reads;
-        if stalled || !(address < 0x2000 || (address >= 0x8000 && self.prg_direct) || status) {
+        if stalled || !(address < 0x2000 || (address >= 0x8000 && (address as u32) < self.prg_end) || status) {
             self.marks = self.marks.wrapping_add(1);
         }
         self.opcode_read = false;
@@ -1183,7 +1209,10 @@ impl Board {
         self.data_bus = value;
         self.internal_bus = value;
         let ppu_register = (0x2000..0x4000).contains(&address);
-        if ppu_register || address >= 0x8000 {
+        // (Step 28: a late board's own registers, and $4014, which it looks for.)
+        let low = self.late && ((0x4020..0x6000).contains(&address) || address == 0x4014);
+        let sync = ppu_register || address >= 0x8000 || low;
+        if sync {
             self.ppu_join(if ppu_register { 2 } else { 3 });
         }
         if ppu_register {
@@ -1204,11 +1233,14 @@ impl Board {
         // Turbo: caught up before a register write or a write the cartridge may
         // take as a bank or mirroring change (a passive board's are at
         // $8000-$FFFF), followed otherwise.
-        if ppu_register || address >= 0x8000 {
+        if sync {
             self.ppu.run_to(t);
             self.ppu_rescheduled();
         } else {
             self.ppu_follow(t);
+        }
+        if self.late && sync {
+            self.ppu.cart.late_until(t);
         }
         if address < 0x2000 {
             self.ram[address as usize & 0x7FF] = value;
@@ -1220,6 +1252,9 @@ impl Board {
         self.ppu.cart.cpu_write(address, value, t);
         if address >= 0x4020 {
             self.refresh_prg_pages();
+        }
+        if self.late && sync {
+            self.late_written(t);
         }
         if address >= 0x8000 {
             self.refresh_chr_view();
@@ -1242,6 +1277,54 @@ impl Board {
         self.plain_from_here(frame);
     }
 
+    /// (Turbo, step 28.) After a write a late board has seen: its line, what bounds it, its
+    /// sound's level from the next clock on; and one cycle at a time from here, to the end
+    /// of the run, if it can no longer run late.
+    #[inline(never)]
+    fn late_written(&mut self, t: i64) {
+        self.cart_irq_seen = self.ppu.cart.irq();
+        self.ppu_due = self.next_due();
+        if self.route_audio {
+            self.apu_flush();
+            self.apu.expansion = self.ppu.cart.expansion();
+        }
+        if !self.ppu.cart.late_still() {
+            self.end_catch_up_at(t - self.cycle_ticks);
+        }
+    }
+
+    /// A read at $4020 up that the cartridge answers.
+    #[inline(always)]
+    fn cart_read(&mut self, address: u16, t: i64) -> u8 {
+        // Fork: the address tested first and the Vs. mainboard's answer out
+        // of line (`vs_read`), so a home console's cartridge read has one
+        // call site and one cheap test.
+        let read = if address < 0x8000 && self.vs.is_some() {
+            self.vs_read(address, t)
+        } else {
+            self.ppu.cart.cpu_read(address, t)
+        };
+        let value = match read {
+            None => {
+                self.undriven = true;
+                self.data_bus
+            }
+            Some(value) => {
+                let value = if value > 0xFF {
+                    (value as u8) | (self.data_bus & (value >> 8) as u8)
+                } else {
+                    value as u8
+                };
+                self.data_bus = value;
+                value
+            }
+        };
+        if self.latches_reads {
+            self.ppu.cart.read_data(address, value, t);
+        }
+        value
+    }
+
     /// The access of one read cycle: decode, drive, update open bus.
     fn read(&mut self, address: u16, t: i64) -> u8 {
         if (0x2000..0x4000).contains(&address) {
@@ -1258,43 +1341,26 @@ impl Board {
             self.data_bus = value;
             return value;
         }
+        if self.late && ((0x4020..0x6000).contains(&address) || address & 0xFFFE == 0xFFFA) {
+            // (Step 28: what the fetches did shows here, and reading may change the line.)
+            self.ppu_join(4);
+            self.ppu.run_to(t);
+            self.ppu.cart.late_until(t);
+            let value = self.cart_read(address, t);
+            self.ppu_rescheduled();
+            return value;
+        }
         self.ppu_follow(t);
         // Turbo: a passive board's ROM read from the copy, as base_cpu_read
         // would give it (no latches_reads, no Vs. mainboard on such a run).
-        if address >= 0x8000 && self.prg_direct {
+        if address >= 0x8000 && (address as u32) < self.prg_end {
             let a = address as usize;
             let value = self.prg_rom[self.prg_pages[(a >> 13) & 3] + (a & 0x1FFF)];
             self.data_bus = value;
             return value;
         }
         if address >= 0x4020 {
-            // Fork: the address tested first and the Vs. mainboard's answer out
-            // of line (`vs_read`), so a home console's cartridge read has one
-            // call site and one cheap test.
-            let read = if address < 0x8000 && self.vs.is_some() {
-                self.vs_read(address, t)
-            } else {
-                self.ppu.cart.cpu_read(address, t)
-            };
-            let value = match read {
-                None => {
-                    self.undriven = true;
-                    self.data_bus
-                }
-                Some(value) => {
-                    let value = if value > 0xFF {
-                        (value as u8) | (self.data_bus & (value >> 8) as u8)
-                    } else {
-                        value as u8
-                    };
-                    self.data_bus = value;
-                    value
-                }
-            };
-            if self.latches_reads {
-                self.ppu.cart.read_data(address, value, t);
-            }
-            return value;
+            return self.cart_read(address, t);
         }
         if self.snoop_reads {
             self.ppu.cart.cpu_read(address, t);

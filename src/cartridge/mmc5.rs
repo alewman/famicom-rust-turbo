@@ -62,6 +62,21 @@ pub struct Mmc5 {
     pub chr_b: [usize; 8],
     pub sound: Mmc5Sound,
     pub irq: bool,
+    /// (Turbo, step 28.) While the board runs late: see `Late`. Not state.
+    #[serde(skip)]
+    late: Late,
+}
+
+/// (Turbo, step 28.) What `m2` looks at each cycle, as times. A PPU read in the cycle that
+/// ends at T, then none: `idle` is 0 at T, 1, 2, 3 at the next three, and the third leaves
+/// the frame. So whatever comes in the fourth cycle after T, or later, finds it left.
+#[derive(Clone, Copy, Default)]
+struct Late {
+    on: bool,
+    /// The last PPU read's dot, or a time in the cycle that stands for it.
+    last_read: i64,
+    /// The end of the last cycle the sound was clocked for.
+    sound: i64,
 }
 
 impl Mmc5 {
@@ -107,6 +122,7 @@ impl Mmc5 {
             chr_b: [0; 8],
             sound: Mmc5Sound::new(),
             irq: false,
+            late: Late::default(),
         };
         mmc5.update_prg();
         mmc5.update_chr();
@@ -343,8 +359,107 @@ impl Mmc5 {
     }
 }
 
+impl Mmc5 {
+    /// (Turbo, step 28.) Something comes at `t` (a fetch's dot, or the end of the cycle of an
+    /// access): the frame is left first if three cycles without a PPU read went by.
+    #[inline(always)]
+    fn late_idle(&mut self, t: i64) {
+        // (Within three cycles of the read's own dot it cannot be the fourth after it.)
+        let ticks = self.b.cpu_cycle_ticks;
+        if t - self.late.last_read > 3 * ticks {
+            self.late_idle_far(t);
+        }
+    }
+
+    #[inline(never)]
+    fn late_idle_far(&mut self, t: i64) {
+        let ticks = self.b.cpu_cycle_ticks;
+        let cycle = |t: i64| -(-t).div_euclid(ticks);
+        if cycle(t) - cycle(self.late.last_read) > 3 {
+            self.leave_frame();
+        }
+    }
+}
+
 impl Cartridge for Mmc5 {
     banked_field!(b);
+
+    // Turbo (step 28): a write below $2000 reaches `snoop`, which looks for $2000, $2001 and
+    // $4014 only.
+    fn ram_writes_pass(&self) -> bool {
+        true
+    }
+    // Turbo: ROM in all four windows, and no read of it that plays a sample (read mode). The
+    // vector at $FFFA has its own effect: the board sends reads of it here.
+    fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
+        let mut pages = [0; 4];
+        for (page, window) in pages.iter_mut().zip(&self.prg_windows[1..]) {
+            match window {
+                Some((true, offset)) if !self.sound.read_mode => *page = *offset,
+                _ => return None,
+            }
+        }
+        Some((&self.b.prg, pages))
+    }
+    fn prg_rom_all(&self) -> Option<&[u8]> {
+        Some(&self.b.prg)
+    }
+    // Turbo: with no pulse sounding, what the sound chip gives moves only by writes, and
+    // clocking it late changes nothing else.
+    fn late_begin(&mut self, now: i64) -> bool {
+        if !self.late_still() {
+            return false;
+        }
+        self.late = Late {
+            on: true,
+            last_read: now - self.idle as i64 * self.b.cpu_cycle_ticks,
+            sound: now,
+        };
+        true
+    }
+    fn late_still(&self) -> bool {
+        self.sound.pulses.iter().all(|pulse| pulse.length == 0) && !self.sound.read_mode
+    }
+    fn late_until(&mut self, t: i64) {
+        self.late_idle(t);
+        let ticks = self.b.cpu_cycle_ticks;
+        while self.late.sound < t - ticks {
+            self.late.sound += ticks;
+            self.sound.m2();
+        }
+    }
+    fn late_end(&mut self, done: i64) {
+        let ticks = self.b.cpu_cycle_ticks;
+        self.late_until(done + ticks);
+        // (A read in the cycle under way: `m2` finds it at that cycle's end.)
+        self.read_since_m2 = self.late.last_read > done;
+        self.idle = if self.read_since_m2 {
+            0
+        } else {
+            ((done - self.late.last_read).div_euclid(ticks)) as u32
+        };
+        self.late.on = false;
+    }
+    fn ppu_time(&mut self, t: i64) {
+        self.late_idle(t);
+        self.late.last_read = t;
+    }
+    // Turbo: the line rises when the scanline count reaches its target, one a line, 340 dots
+    // or more apart (106 CPU cycles are fewer on every machine), the first perhaps now. The
+    // count begins again at 0 when a frame does. Pending already, or not enabled, no fetch
+    // changes the line.
+    fn irq_quiet_until(&self, now: i64) -> i64 {
+        if self.irq_pending || !self.irq_enabled || self.irq_target == 0 {
+            return i64::MAX;
+        }
+        let target = self.irq_target as i64;
+        let lines = if self.in_frame && self.scanline < target {
+            target - self.scanline
+        } else {
+            target + 1
+        };
+        now + (lines - 1) * 106 * self.b.cpu_cycle_ticks
+    }
 
     fn counts_m2(&self) -> bool {
         true

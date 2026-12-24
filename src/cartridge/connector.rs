@@ -146,6 +146,34 @@ pub trait Cartridge: crate::state::Snapshot {
             b.base_cpu_write(address, value, t);
         }
     }
+    // (Turbo, step 28: a late board, the MMC5.) Its PPU side looks at the CPU's clock too, and
+    // the CPU sees what the fetches did in registers at $4020-$5FFF. Its fetches may still run
+    // late if (1) it is told each fetch's time (`ppu_time`), (2) the board brings the PPU, then
+    // the board's own clock (`late_until`), up to every access at $2000-$5FFF, $8000 up (writes)
+    // or $FFFA-$FFFB (reads), and (3) `irq_quiet_until` bounds its IRQ.
+    /// A run begins, the cycle that ended at `now` the last one clocked; false: not now, one
+    /// cycle at a time (what `expansion` gives would move by itself, say).
+    fn late_begin(&mut self, _now: i64) -> bool {
+        false
+    }
+    /// Every CPU cycle before the one that ends at `t` is over.
+    fn late_until(&mut self, _t: i64) {}
+    /// Whether, after an access, the rest may still run late.
+    fn late_still(&self) -> bool {
+        true
+    }
+    /// The cycle that ended at `done` is over, and late running with it: the fields as if
+    /// `m2` had been called every cycle.
+    fn late_end(&mut self, _done: i64) {}
+    /// The fetch (or $2007 access) that comes next: a time in the CPU cycle its dot runs in,
+    /// after that cycle's start and not after its end (the PPU runs a dot when the time
+    /// before it is still short of the cycle's end: so the dot's own, less a dot, plus one).
+    fn ppu_time(&mut self, _t: i64) {}
+    /// All of PRG ROM, for a board whose windows may hold something else at power-on.
+    fn prg_rom_all(&self) -> Option<&[u8]> {
+        None
+    }
+
     /// (Turbo.) `cpu_write` at an address below $2000 does nothing here, not even note its
     /// time (MMC1 does): the board need not call it. False unless a board is checked.
     fn ram_writes_pass(&self) -> bool {

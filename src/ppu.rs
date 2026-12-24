@@ -113,6 +113,10 @@ pub struct Ppu {
     /// state: a cache.
     #[serde(skip)]
     pub a12_level: Option<u8>,
+    /// (Turbo, step 28.) The cartridge is told the time of each fetch and $2007 access
+    /// (`Cartridge::ppu_time`): a late board's run. Not state.
+    #[serde(skip)]
+    pub tell_time: bool,
     pub prerender_line: i32,
     pub dot_ticks: i64,
     #[serde(with = "serde_big_array::BigArray")]
@@ -210,6 +214,7 @@ impl Ppu {
             cart,
             chr_view: None,
             a12_level: None,
+            tell_time: false,
             ciram: [0; 0x800],
             palette: [0; 0x20],
             oam: [0; 0x100],
@@ -2257,6 +2262,9 @@ impl Ppu {
             }
             return value;
         }
+        if self.tell_time {
+            self.cart.ppu_time(self.time - self.dot_ticks + 1);
+        }
         if address >= 0x2000 {
             if let Some(a10) = self.cart.ciram_a10(address) {
                 let value = self.ciram[((a10 as usize) << 10) | (address as usize & 0x3FF)];
@@ -2331,6 +2339,9 @@ impl Ppu {
 
     pub fn bus_read(&mut self, address: u16) -> u8 {
         let address = address & 0x3FFF;
+        if self.tell_time {
+            self.cart.ppu_time(self.time - self.dot_ticks + 1);
+        }
         if address >= 0x2000 {
             if let Some(a10) = self.cart.ciram_a10(address) {
                 return self.ciram[((a10 as usize) << 10) | (address as usize & 0x3FF)];
@@ -2344,6 +2355,9 @@ impl Ppu {
 
     pub fn bus_write(&mut self, address: u16, value: u8) {
         let address = address & 0x3FFF;
+        if self.tell_time {
+            self.cart.ppu_time(self.time - self.dot_ticks + 1);
+        }
         if address >= 0x2000 {
             if let Some(a10) = self.cart.ciram_a10(address) {
                 self.ciram[((a10 as usize) << 10) | (address as usize & 0x3FF)] = value;
@@ -2904,6 +2918,7 @@ impl Ppu {
         let v = self.v & 0x3FFF;
         let next = (self.v + if self.ctrl & 0x04 != 0 { 32 } else { 1 }) & 0x7FFF;
         if !self.events.is_empty()
+            || self.tell_time
             || self.time + (DELAY_2007_INCREMENT + 2) * self.dot_ticks >= until
             || self.rendering_now()
             || self.waking
