@@ -27,6 +27,8 @@ struct IdleStart {
     state: ([u8; 5], (u8, Option<u8>, Option<u8>)),
     t: i64,
     instructions: u64,
+    /// `Board::status_polls` then.
+    polls: u32,
 }
 
 /// Machine + cartridge, powered on.
@@ -283,13 +285,15 @@ impl System {
         );
         if self.idle.whole && state == self.idle.state && cpu.bus.frame() < frame {
             let cycles = (cpu.bus.t - self.idle.t) / cpu.bus.cycle_ticks;
-            let rounds = cpu.bus.idle_loop(cycles, end, &cpu.frame);
+            let polls = cpu.bus.status_polls != self.idle.polls;
+            let rounds = cpu.bus.idle_loop(cycles, end, polls, &cpu.frame);
             self.instructions += rounds * (self.instructions - self.idle.instructions);
         }
         self.idle.whole = true;
         self.idle.state = state;
         self.idle.t = self.cpu.bus.t;
         self.idle.instructions = self.instructions;
+        self.idle.polls = self.cpu.bus.status_polls;
     }
 
     /// Run until the PPU has started `frames` more frames.

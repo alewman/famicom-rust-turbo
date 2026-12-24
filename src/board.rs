@@ -106,6 +106,9 @@ pub struct Board {
     /// (Turbo.) Moved on by every CPU cycle that is more than a read of RAM or of the
     /// PRG copy: a write, any other read, a stall (`idle_loop`).
     pub(crate) marks: u32,
+    /// (Turbo, step 24.) What $2002 gave last, and how often it gave the same again.
+    status_seen: u8,
+    pub(crate) status_polls: u32,
     /// (Turbo.) The PPU's NMI output and frame count as of the last time this
     /// side ran or touched the PPU (`ppu_seen`); they change only then, and the
     /// CPU side reads these, never the PPU's own (docs/multicore-design.md).
@@ -268,6 +271,8 @@ impl Board {
             prg_pages,
             prg_direct: false,
             marks: 0,
+            status_seen: 0x80,
+            status_polls: 0,
             ppu_nmi: false,
             ppu_frame: 0,
             #[cfg(feature = "threads")]
@@ -985,7 +990,18 @@ impl Board {
     /// many. A round changes only the time, the APU's count and phase and the bus log
     /// (its cycles again, later); the buses hold what the last round left on them.
     #[inline(never)]
-    pub(crate) fn idle_loop(&mut self, cycles: i64, end: i64, frame: &Frame) -> u64 {
+    ///
+    /// (Step 24.) `polls`: the round read $2002 too, and it gave what it had given
+    /// before. Then only rounds that end two before it might give something else
+    /// (`Ppu::status_steady_until`), or the next event or the run ends: the next round is
+    /// run in full, and leaves the latch's times as the last read does.
+    pub(crate) fn idle_loop(
+        &mut self,
+        cycles: i64,
+        end: i64,
+        polls: bool,
+        frame: &Frame,
+    ) -> u64 {
         #[cfg(feature = "ablation")]
         if crate::ablation::SKIP_APU.load(std::sync::atomic::Ordering::Relaxed) {
             return 0;
@@ -996,7 +1012,21 @@ impl Board {
         let ct = self.cycle_ticks;
         let round = cycles * ct;
         // The last time a round may end at.
-        let last = self.apu_quiet_until.min(self.ppu_due - 1).min(end);
+        let mut last = self.apu_quiet_until.min(self.ppu_due - 1).min(end);
+        if polls {
+            let hand = 2 * (round + 2 * ct);
+            last = last.min(self.ppu_due.min(end) - hand);
+            if last - self.t < round {
+                return 0;
+            }
+            self.ppu_join(4);
+            // What the round read may have changed since: an event behind `ppu_due`.
+            if (self.ppu.status ^ self.status_seen) & 0xE0 != 0 {
+                return 0;
+            }
+            let steady = self.ppu.status_steady_until();
+            last = last.min(steady.saturating_sub(hand));
+        }
         // The round's cycles as logged; not there if the log was taken since.
         let logged = match &self.bus_log {
             Some(log) if (log.len() as i64) < cycles => return 0,
@@ -1063,12 +1093,25 @@ impl Board {
         if frame.dma_stalled != stalled {
             frame.dma_stalled = stalled;
         }
-        if stalled || !(address < 0x2000 || (address >= 0x8000 && self.prg_direct)) {
+        // (A cartridge that sees every read must see these.)
+        let status =
+            (0x2000..0x4000).contains(&address) && address & 7 == 2 && !self.snoop_reads;
+        if stalled || !(address < 0x2000 || (address >= 0x8000 && self.prg_direct) || status) {
             self.marks = self.marks.wrapping_add(1);
         }
         self.opcode_read = false;
         let t = self.begin_cycle(address, true);
         let value = self.read(address, t);
+        if status {
+            // $2002 giving what it gave last time, vblank's flag not among it: nothing
+            // moved but the time of the latch's upper bits, which the next one sets.
+            if value == self.status_seen && value & 0x80 == 0 {
+                self.status_polls = self.status_polls.wrapping_add(1);
+            } else {
+                self.status_seen = value;
+                self.marks = self.marks.wrapping_add(1);
+            }
+        }
         self.internal_bus = value;
         self.end_cycle(frame);
         if let Some(log) = self.bus_log.as_mut() {

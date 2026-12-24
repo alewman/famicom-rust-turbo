@@ -459,6 +459,83 @@ impl Ppu {
         self.time + (ahead - 3) * self.dot_ticks
     }
 
+    /// (Turbo, step 24.) A time before which reads of $2002 cannot change what they
+    /// give, if nothing else reaches the PPU and its next event (`next_due`: vblank set
+    /// and cleared, the frame's start) is still to come; `i64::MAX` when only that ends
+    /// it, no later than now when it is not known. What can change is:
+    ///
+    /// - sprite 0's hit, on a line whose lane 0 holds sprite 0. That line's flag is known
+    ///   from dot 257 of the line before; for later lines, evaluation from OAM address 0
+    ///   finds sprite 0 on line k just when k is in its range, and k + 1 shows it;
+    /// - overflow, set during a line's evaluation after 8 sprites were found on it, so
+    ///   not on a line with fewer than 8 in range (all of OAM is met in steps of 4);
+    /// - the low five bits, the latch's, when one of them has decayed.
+    ///
+    /// OAM and the sprite height only change by writes. Only known with rendering settled
+    /// (or off, when neither flag moves) and with no evaluation under way: at dots 0-64,
+    /// or from 257 on, the OAM address 0, as the sprite fetches leave it.
+    pub fn status_steady_until(&self) -> i64 {
+        let now = self.time;
+        if !self.events.is_empty()
+            || self.waking
+            || self.fading != 0
+            || self.dark
+            || self.oam_corrupt.is_some()
+            || self.on != (self.mask & 0x18 != 0)
+        {
+            return now;
+        }
+        let mut until = i64::MAX;
+        for (bit, &time) in self.latch_times[..5].iter().enumerate() {
+            if (self.latch >> bit) & 1 != 0 {
+                until = until.min(time + self.latch_decay_ticks);
+            }
+        }
+        if !self.on || self.line as usize >= HEIGHT {
+            return until;
+        }
+        let (hit, over) = (self.status & SPRITE0 != 0, self.status & OVERFLOW != 0);
+        if hit && over {
+            return until;
+        }
+        if (65..257).contains(&self.dot) || self.oam_addr != 0 || (!hit && self.sprite0_line) {
+            return now;
+        }
+        // The next line to be evaluated, and the last line's end.
+        let first = if self.dot <= 64 {
+            self.line
+        } else {
+            self.line + 1
+        };
+        let height = if self.ctrl & 0x20 != 0 { 16 } else { 8 };
+        let mut end = HEIGHT as i32;
+        let sprite0 = self.oam[0] as i32;
+        if !hit && first < sprite0 + height {
+            end = end.min(first.max(sprite0) + 1);
+        }
+        let start_of =
+            |line: i32| now + ((line - self.line) * DOTS - self.dot - 2) as i64 * self.dot_ticks;
+        if !over && end > first {
+            // Sprites that come and go on each line from `first`.
+            let mut change = [0i8; HEIGHT + 17];
+            for y in self.oam.iter().step_by(4).map(|&y| y as i32) {
+                if y < end && y + height > first {
+                    change[y.max(first) as usize] += 1;
+                    change[(y + height) as usize] -= 1;
+                }
+            }
+            let mut there = 0;
+            for line in first..end {
+                there += change[line as usize];
+                if there >= 8 {
+                    end = line;
+                    break;
+                }
+            }
+        }
+        until.min(start_of(end))
+    }
+
     pub fn run_to(&mut self, time: i64) {
         let ticks = self.dot_ticks;
         #[cfg(feature = "ppu-ticks")]
