@@ -73,6 +73,17 @@ const SPREAD: [u32; 256] = {
     table
 };
 
+/// `time.div_euclid(ticks)`. (Turbo, step 19: the ARM11 divides in software, and 64 bits
+/// cost it several times what 32 do; nearly every time here is under a frame.)
+#[inline(always)]
+fn whole_dots(time: i64, ticks: i64) -> i64 {
+    if (0..=u32::MAX as i64).contains(&time) {
+        (time as u32 / ticks as u32) as i64
+    } else {
+        time.div_euclid(ticks)
+    }
+}
+
 /// A sprite FIFO lane: pattern low, pattern high, attribute, X counter, and
 /// the time the lane starts drawing.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -465,9 +476,9 @@ impl Ppu {
             {
                 // Turbo (step 3a): the run of pixel dots up to `time`, the next
                 // delayed effect and dot 256, in one loop (`pixel_span`).
-                let mut dots = (time - self.time + ticks - 1).div_euclid(ticks);
+                let mut dots = whole_dots(time - self.time + ticks - 1, ticks);
                 if let Some(&(due, _)) = self.events.first() {
-                    dots = dots.min((due - self.time - 1).div_euclid(ticks));
+                    dots = dots.min(whole_dots(due - self.time - 1, ticks));
                 }
                 let last = (dot as i64 + dots).min(WIDTH as i64) as i32;
                 #[cfg(feature = "ppu-ticks")]
@@ -489,9 +500,9 @@ impl Ppu {
             {
                 // Turbo (step 7): the run of the line's dots after 257 up to `time`,
                 // the next delayed effect and dot 340 (`sprite_span`).
-                let mut dots = (time - self.time + ticks - 1).div_euclid(ticks);
+                let mut dots = whole_dots(time - self.time + ticks - 1, ticks);
                 if let Some(&(due, _)) = self.events.first() {
-                    dots = dots.min((due - self.time - 1).div_euclid(ticks));
+                    dots = dots.min(whole_dots(due - self.time - 1, ticks));
                 }
                 let last = (dot as i64 + dots).min(DOTS as i64 - 1) as i32;
                 #[cfg(feature = "ppu-ticks")]
@@ -510,9 +521,9 @@ impl Ppu {
                     || (self.timing.vblank_line - 1 <= line && line < self.prerender_line))
             {
                 let mut dots =
-                    ((time - self.time + ticks - 1).div_euclid(ticks)).min((DOTS - 4 - dot) as i64);
+                    whole_dots(time - self.time + ticks - 1, ticks).min((DOTS - 4 - dot) as i64);
                 if let Some(&(due, _)) = self.events.first() {
-                    dots = dots.min((due - self.time).div_euclid(ticks) - 1);
+                    dots = dots.min(whole_dots(due - self.time, ticks) - 1);
                     if dots <= 0 {
                         self.step();
                         continue;
@@ -1954,7 +1965,7 @@ impl Ppu {
             let start = if zero <= now {
                 x1
             } else {
-                x1 + ((zero - now) / ticks) as usize
+                x1 + whole_dots(zero - now, ticks) as usize
             };
             plan[n] = start;
             if start >= WIDTH || (lo | hi) == 0 {
