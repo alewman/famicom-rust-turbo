@@ -95,7 +95,7 @@ exercise what it changes (games' status-bar splits, sprite-0 polling loops,
 MMC3 games' IRQ splits), and the Linux machine's dump cases (rung 5, every board
 class) should run with `--observable` before such a path is kept.
 
-## On the Linux machine (`/data/emu`)
+## On the Linux machine (where the reference's caches are)
 
 The full ladder's lockstep tables, judged on the observables against the
 reference's cached traces (paths as `scripts/ladder.sh` has them):

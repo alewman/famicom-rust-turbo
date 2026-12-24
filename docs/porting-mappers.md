@@ -63,8 +63,8 @@ for every dump in No-Intro's NES sets (`$NO_INTRO_DIR/Nintendo - Nintendo Entert
 
     export FAMICOM_REFERENCE=<famicom-rust checkout>/external/famicom-python
     python3 scripts/make_mapper_cases.py --index <famicom-rust checkout>/external/mapper-dumps.tsv \
-        --mappers 21,22,23 --per 2 --slices 600 --out /tmp/cases-vrc.tsv
-    python3 scripts/lockstep.py --cases /tmp/cases-vrc.tsv --jobs 2 \
+        --mappers 21,22,23 --per 2 --slices 600 --out external/cases-vrc.tsv
+    python3 scripts/lockstep.py --cases external/cases-vrc.tsv --jobs 2 \
         --reference-cache <famicom-rust checkout>/external/refcache-mappers
 
 A difference reports the first differing slice; `famicom-trace ... --detail
@@ -76,6 +76,5 @@ both sides. A class with no dump in the index is reported as such.
 - Never commit ROMs, traces or BIOS; never write into the ROM folders.
 - At most 16 processes in all: `--jobs 2`. Kill by PID, never `pkill`. No
   `sed -i`, `rm -rf` or `ln -sfn` one-liners.
-- Commits: `git -c user.name=alewman -c user.email=alewman@gmail.com
-  commit`, ending with the model's `Co-Authored-By` trailer and a
-  `Claude-Session` trailer. Never push.
+- Commits: as git is configured, ending with the model's `Co-Authored-By`
+  trailer and a `Claude-Session` trailer. Never push.

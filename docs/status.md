@@ -6,11 +6,30 @@ famicom-rust-fast → **famicom-rust-turbo**. Its rule: every observable identic
 to famicom-rust-fast's (README: the observable contract). This page holds the
 latest counts.
 
-## Turbo (2026-11-28)
+## Turbo (2026-12-23)
 
-Forked from famicom-rust-fast `63997c3`; merged from it at `be989fb`. Step 1 (the
-observable contract and its gate) is built and green on both machines; step 2 (the
-catch-up scheduler) is green on both machines and pushed; what follows it is local, gated on the gaming PC, not yet on the Linux machine.
+Forked from famicom-rust-fast `63997c3`; merged from it at `be989fb`. Two machines are named
+below: the gaming PC (Windows with WSL, the 3DS toolchain, a New 3DS) and the Linux machine
+(the reference's caches and dumps). The sections are a log, in the words of their day: "local"
+and "not here" there mean then.
+
+The latest gates, each at the commit it names:
+
+| Gate | Count | Tree, date, machine |
+| --- | --- | --- |
+| `scripts/ladder.sh`, one thread: the 13 tables, AccuracyCoin, the random MMC3 programs | green; the tables 1,054 of 1,054 | `5eb617f`, 2026-12-23, the gaming PC |
+| `scripts/turbo-gate.sh` | 87 of 87, twice | `32a3877`, 2026-12-23, the Linux machine |
+| The gate with the worker on (feature `threads`) | green, five rounds | `32a3877`, 2026-12-23, the gaming PC |
+| Save states, `scripts/turbo-states.sh` | 76 of 76 | `8d823b7`, 2026-12-05, the gaming PC |
+| `scripts/turbo_seeded_faults.py`, run whole | 36 of 36 as expected | `e951f72`, 2026-11-29, the Linux machine; the later steps' own faults were run one at a time |
+
+What changed after `e951f72`: sprite evaluation skips sprites off the line (`b7329c0`), MMC3's
+IRQ bound (`d6d9d6d`, `e17dc49`, below), MMC3's CHR read through the view (`8d823b7`), and a
+race in the worker (`32a3877`): one held up at the end of a run could take the last run's
+target with the next run's zeroed claim, so both threads ran the APU and the sound and the
+cycle count went wrong. It needed the feature `threads`, which is off by default, and was in
+the public main `8f582bf`. ThreadSanitizer, 700 frames of one commercial NROM game: 26 reports
+before, none after, twice (`scripts/threads-race.sh` does it on the probes).
 
 ### Step 2: the catch-up scheduler (`3e89e42`; pushed with its Linux run, `dc37416`)
 
@@ -422,11 +441,12 @@ has not been run.
 Turbo runs the PPU late and catches it up when MMC3's IRQ could next come. Twice the time it
 reckoned was too late, so the IRQ was seen late, up to a line in the probes:
 
-- **`8f582bf`, the published main**: the bound was reckoned before the cartridge took a write at
-  $8000-$FFFF, so a latch, reload or enable in mid-screen left the time from before. Fixed in `d6d9d6d`.
-- **`d6d9d6d` to `45598f3`** (never on main): `Ppu::a12_rise_bound` took an 8x8 sprite fetch window as
-  spent after its dot 261, though A12 may have been low until then ($2000 moving the sprites to $1000,
-  or $2001 turning rendering on, inside dots 261-319). Fixed in `e17dc49`.
+- **`8f582bf`** (2026-11-29, the public main when this was written): the bound was reckoned
+  before the cartridge took a write at $8000-$FFFF, so a latch, reload or enable in
+  mid-screen left the time from before. Fixed in `d6d9d6d`.
+- **`d6d9d6d` to `45598f3`** (never the head of the public main): `Ppu::a12_rise_bound`
+  took an 8x8 sprite fetch window as spent after its dot 261, though A12 may have been
+  low until then ($2000 moving the sprites to $1000, or $2001 turning rendering on, inside dots 261-319). Fixed in `e17dc49`.
 
 The targeted cases did not show either (those of `d6d9d6d` were 84 of 84 with the second fault in): test
 ROMs, games and probes write these registers where a programmer would. So the ladder has a rung of 60 random MMC3 programs, writes at any dot, against the
@@ -434,7 +454,7 @@ oracle (`scripts/make_mmc3_random.py`). With the two probes of `e17dc49`:
 
 | Tree | Observably identical, of 62 |
 | --- | ---: |
-| `8f582bf` (main) | 9 |
+| `8f582bf` | 9 |
 | `45598f3` | 29 |
 | `e17dc49` | 62 |
 
