@@ -7,7 +7,7 @@
 use super::banked::{Banked, HORIZONTAL, SCREEN_A, SCREEN_B, VERTICAL};
 use super::connector::Cartridge;
 use super::ines::RomImage;
-use crate::banked_field;
+use crate::{banked_field, passive_board, passive_clocked_board};
 
 /// $F001: D3 overrides D2 overrides D1; none set, the counter is 16 bits.
 const COUNTER_MASKS: [(u8, u32); 4] = [(8, 0x000F), (4, 0x00FF), (2, 0x0FFF), (0, 0xFFFF)];
@@ -46,7 +46,7 @@ impl Ss88006 {
 }
 
 impl Cartridge for Ss88006 {
-    banked_field!(b);
+    passive_clocked_board!(b);
     fn counts_m2(&self) -> bool {
         true
     }
@@ -138,7 +138,7 @@ impl Jf17 {
 }
 
 impl Cartridge for Jf17 {
-    banked_field!(b);
+    passive_board!(b);
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
             self.b.base_cpu_write(address, value, t);
@@ -195,7 +195,7 @@ impl Jf16 {
 }
 
 impl Cartridge for Jf16 {
-    banked_field!(b);
+    passive_board!(b);
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
             self.b.base_cpu_write(address, value, t);

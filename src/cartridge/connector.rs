@@ -296,3 +296,33 @@ macro_rules! passive_board {
         }
     };
 }
+
+/// (Turbo, step 30.) `passive_board!` for a board with a clock of its own on M2 (an IRQ
+/// counter, a sound chip): that is CPU side, its PPU side is look-ups all the same. The
+/// cycles are not plain ones (`Cartridge::counts_m2`), but the PPU may run late.
+#[macro_export]
+macro_rules! passive_clocked_board {
+    ($($field:tt)+) => {
+        $crate::banked_field!($($field)+);
+        $crate::passive_clocked_sides!($($field)+);
+    };
+}
+
+/// The same without `banked_field!`.
+#[macro_export]
+macro_rules! passive_clocked_sides {
+    ($($field:tt)+) => {
+        fn ram_writes_pass(&self) -> bool {
+            true
+        }
+        fn ppu_passive(&self) -> bool {
+            true
+        }
+        fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
+            Some((&self.$($field)+.prg, self.$($field)+.prg_offsets))
+        }
+        fn chr_view(&self) -> Option<$crate::cartridge::banked::ChrView> {
+            Some(self.$($field)+.chr_view())
+        }
+    };
+}

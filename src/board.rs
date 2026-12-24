@@ -511,7 +511,8 @@ impl Board {
     /// its clocks may be counted (catch-up runs only).
     #[inline(always)]
     fn apu_reschedule(&mut self, t: i64) {
-        self.apu_quiet_until = if self.catch_up {
+        // (A sound chip on the cartridge heard: its level goes into the sum every cycle.)
+        self.apu_quiet_until = if self.catch_up && (!self.route_audio || self.late) {
             t + self.apu.quiet_clocks() as i64 * self.cycle_ticks
         } else {
             i64::MIN

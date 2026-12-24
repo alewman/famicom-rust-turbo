@@ -12,7 +12,7 @@
 use super::banked::{Banked, HORIZONTAL, SCREEN_A, SCREEN_B, VERTICAL};
 use super::connector::Cartridge;
 use super::ines::RomImage;
-use crate::banked_field;
+use crate::{banked_field, passive_board, passive_clocked_sides};
 
 /// Mapper 32: two 8 KiB PRG banks (one movable), the last two fixed; eight 1
 /// KiB CHR banks (INES_Mapper_032.wiki; submapper 1, Major League, one screen).
@@ -55,7 +55,7 @@ impl G101 {
 }
 
 impl Cartridge for G101 {
-    banked_field!(b);
+    passive_board!(b);
     fn cpu_write(&mut self, address: u16, value: u8, _t: i64) {
         let region = address & 0xF000;
         if region == 0x8000 {
@@ -155,7 +155,7 @@ impl TamS1 {
 }
 
 impl Cartridge for TamS1 {
-    banked_field!(b);
+    passive_board!(b);
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if (0x8000..0xC000).contains(&address) {
             self.b.map_prg(2, 16, (value & 0x1F) as i64);
@@ -342,6 +342,8 @@ impl H3001Like for H3001 {
 
 impl Cartridge for H3001 {
     h3001_cartridge!(cpu_write, m2);
+    // Turbo (step 30).
+    passive_clocked_sides!(b);
 }
 
 /// The board for `mapper` if this module builds it.

@@ -12,7 +12,7 @@
 use super::banked::{Banked, Mirroring, HORIZONTAL, SCREEN_A, SCREEN_B, VERTICAL};
 use super::connector::Cartridge;
 use super::ines::RomImage;
-use crate::banked_field;
+use crate::{banked_field, passive_clocked_board};
 use ay8910_rust::{Levels, PSG, SUNSOFT_5B};
 
 /// One 5B channel's DAC level (ay8910-rust's `mix()`: 0.0-1.0 a channel) in
@@ -101,7 +101,7 @@ impl Fme7 {
 }
 
 impl Cartridge for Fme7 {
-    banked_field!(b);
+    passive_clocked_board!(b);
 
     fn counts_m2(&self) -> bool {
         true
@@ -291,7 +291,7 @@ impl Sunsoft3 {
 }
 
 impl Cartridge for Sunsoft3 {
-    banked_field!(b);
+    passive_clocked_board!(b);
 
     fn counts_m2(&self) -> bool {
         true
@@ -417,6 +417,24 @@ impl Sunsoft4 {
 
 impl Cartridge for Sunsoft4 {
     banked_field!(b);
+
+    // Turbo (step 30): banks, mirroring and the nametables' source change at $8000-$FFFF;
+    // the PPU side is look-ups, its own where the nametables are in CHR ROM (so no view
+    // then). The two-cassette board's ROM may not answer (`cpu_read`): not from a copy.
+    fn ram_writes_pass(&self) -> bool {
+        true
+    }
+    fn ppu_passive(&self) -> bool {
+        true
+    }
+    fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
+        self.dual
+            .is_none()
+            .then(|| (&self.b.prg[..], self.b.prg_offsets))
+    }
+    fn chr_view(&self) -> Option<super::banked::ChrView> {
+        (!self.rom_nametables).then(|| self.b.chr_view())
+    }
 
     fn counts_m2(&self) -> bool {
         self.dual.is_some()

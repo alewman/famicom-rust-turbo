@@ -7,7 +7,7 @@ use super::banked::{Banked, HORIZONTAL, VERTICAL};
 use super::connector::Cartridge;
 use super::ines::RomImage;
 use super::mmc3::{base_clock_counter, Mmc3, Mmc3Like};
-use crate::{banked_field, mmc3_cartridge};
+use crate::{banked_field, mmc3_cartridge, passive_board};
 
 /// TC0690's /IRQ lags the MMC3's: "about 4 CPU cycles" (INES_Mapper_048.wiki).
 const TC0690_IRQ_DELAY: u8 = 4;
@@ -33,7 +33,7 @@ impl Tc0190 {
 }
 
 impl Cartridge for Tc0190 {
-    banked_field!(b);
+    passive_board!(b);
 
     fn cpu_write(&mut self, address: u16, value: u8, _t: i64) {
         if !(0x8000..0xC000).contains(&address) {

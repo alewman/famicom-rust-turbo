@@ -25,7 +25,7 @@ use super::banked::{Banked, Mirroring, HORIZONTAL, SCREEN_A, SCREEN_B, VERTICAL}
 use super::connector::{expansion_gain, Cartridge};
 use super::eeprom::Microwire;
 use super::ines::RomImage;
-use crate::banked_field;
+use crate::{passive_board, passive_clocked_board, passive_clocked_sides};
 
 const ARRANGEMENTS: [Mirroring; 4] = [VERTICAL, HORIZONTAL, SCREEN_A, SCREEN_B];
 
@@ -76,7 +76,7 @@ impl Vrc1 {
 }
 
 impl Cartridge for Vrc1 {
-    banked_field!(b);
+    passive_board!(b);
     fn cpu_write(&mut self, address: u16, value: u8, _t: i64) {
         let region = address & 0xF000;
         if region == 0x8000 || region == 0xA000 || region == 0xC000 {
@@ -130,7 +130,7 @@ impl Vrc3 {
 }
 
 impl Cartridge for Vrc3 {
-    banked_field!(b);
+    passive_clocked_board!(b);
     fn counts_m2(&self) -> bool {
         true
     }
@@ -515,6 +515,9 @@ impl Vrc24Like for Vrc24 {
 
 impl Cartridge for Vrc24 {
     vrc24_cartridge!(cpu_read, cpu_write, m2);
+    // Turbo (step 30): banks and mirroring at $8000-$FFFF; its own reads are at $6000 up to
+    // $7FFF.
+    passive_clocked_sides!(b);
 }
 
 // -- VRC6 ------------------------------------------------------------------------
@@ -746,7 +749,7 @@ impl Vrc6 {
 }
 
 impl Cartridge for Vrc6 {
-    banked_field!(b);
+    passive_clocked_board!(b);
     fn counts_m2(&self) -> bool {
         true
     }
@@ -896,7 +899,7 @@ impl Vrc7 {
 }
 
 impl Cartridge for Vrc7 {
-    banked_field!(b);
+    passive_clocked_board!(b);
     fn counts_m2(&self) -> bool {
         true
     }

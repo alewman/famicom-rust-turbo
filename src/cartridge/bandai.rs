@@ -15,7 +15,7 @@ use super::banked::{Banked, Mirroring, HORIZONTAL, SCREEN_A, SCREEN_B, VERTICAL}
 use super::connector::Cartridge;
 use super::eeprom::Eeprom;
 use super::ines::RomImage;
-use crate::banked_field;
+use crate::{banked_field, passive_board};
 
 const ARRANGEMENTS: [Mirroring; 4] = [VERTICAL, HORIZONTAL, SCREEN_A, SCREEN_B];
 
@@ -361,7 +361,7 @@ impl Bandai74161 {
 }
 
 impl Cartridge for Bandai74161 {
-    banked_field!(b);
+    passive_board!(b);
 
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {

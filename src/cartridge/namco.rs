@@ -14,7 +14,7 @@
 use super::banked::{Banked, Mirroring, HORIZONTAL, SCREEN_A, SCREEN_B, VERTICAL};
 use super::connector::{expansion_gain, Cartridge};
 use super::ines::RomImage;
-use crate::banked_field;
+use crate::{banked_field, passive_board};
 
 /// A full-volume N163 square, one channel, against a full-volume APU square
 /// (dB), by NES 2.0 submapper (INES_Mapper_019/Submapper_table, the middle
@@ -538,7 +538,7 @@ impl Namco175 {
 }
 
 impl Cartridge for Namco175 {
-    banked_field!(b);
+    passive_board!(b);
 
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
