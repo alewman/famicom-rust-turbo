@@ -27,3 +27,10 @@ Ablations (not identical, only to see where the time is; Super Mario Bros.
 fetches 575 fps, without the APU 517, without sprite evaluation 503,
 without the pixel 495. The time is the work itself, spread over the dot;
 the five experiments above show its branches and calls are already cheap.
+
+## The two threads' data on cache lines of their own (2026-12-24, on step 33)
+
+`Ppu` and `Apu` aligned to 64 bytes, and then also each counter the threads hand work over
+with. MEASURED on the New 3DS, 900 frames of six games, two threads, two runs of each build:
+the two runs of one build differ by up to 2.8 %, and no variant is outside that on the whole
+(Contra 2 % slower with both). The pictures' checks are the same. Not kept.
