@@ -6,7 +6,7 @@
 //! read reaches the cartridge, nametable-space reads through `ciram_a10`
 //! and pattern reads through `ppu_read`.
 
-use super::banked::{Banked, HORIZONTAL, SCREEN_A, SCREEN_B, VERTICAL};
+use super::banked::{Banked, SCREEN_A, SCREEN_B, VERTICAL};
 use super::connector::Cartridge;
 use super::ines::RomImage;
 use super::mmc5_sound::Mmc5Sound;
@@ -473,7 +473,7 @@ impl Cartridge for Mmc5 {
     // go to a nametable, its attributes and twice the patterns, a slot's twice to one
     // nametable address and twice to the patterns, so none is remembered between them, given
     // that the nametable byte is not an attribute's, rows 30 and 31); no split and no extended
-    // attributes; CIRAM behind every nametable; and one CHR set for all of them, by the slots
+    // attributes; CIRAM behind the nametables of the row; and one CHR set for all of them, by the slots
     // the count gives (`sprite_slot`).
     fn late_view(&self, sprites: bool, v: u16, fetches: i64) -> Option<super::banked::ChrView> {
         let (first, last) = ((self.fetch + 1) >> 2, (self.fetch + fetches) >> 2);
@@ -491,11 +491,14 @@ impl Cartridge for Mmc5 {
         {
             return None;
         }
-        let mirroring = match self.nametables {
-            [0, 1, 0, 1] => VERTICAL,
-            [0, 0, 1, 1] => HORIZONTAL,
-            [0, 0, 0, 0] => SCREEN_A,
-            [1, 1, 1, 1] => SCREEN_B,
+        // (Step 34.) Only the two nametables of `v`'s row of them are fetched from: along a
+        // line, and over the sprites' dots, bit 11 of the address stays. The other two may be
+        // the board's own (Castlevania III: CIRAM above, extended RAM and the fill below).
+        let row = (v >> 10) as usize & 2;
+        let mirroring = match (self.nametables[row], self.nametables[row + 1]) {
+            (0, 1) => VERTICAL,
+            (0, 0) => SCREEN_A,
+            (1, 1) => SCREEN_B,
             _ => return None,
         };
         let set_b = self.sprites_8x16

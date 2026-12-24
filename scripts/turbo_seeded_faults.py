@@ -927,6 +927,24 @@ FAULTS = [
         "caught",
         "tests",
     ),
+    # Step 34, the MMC5's view by the row of nametables a line is in: always the upper two, and
+    # a row that is not CIRAM (or its pages the other way round) taken for one that is.
+    (
+        "late-view-upper-row",
+        "src/cartridge/mmc5.rs",
+        "let row = (v >> 10) as usize & 2;",
+        "let row = 0;",
+        "caught",
+        "tests",
+    ),
+    (
+        "late-view-any-row",
+        "src/cartridge/mmc5.rs",
+        "            _ => return None,\n        };\n        let set_b",
+        "            _ => VERTICAL,\n        };\n        let set_b",
+        "caught",
+        "tests",
+    ),
 ]
 
 

@@ -438,6 +438,37 @@ fn the_mmc5_on_and_off() {
     );
 }
 
+#[rustfmt::skip] // bytes by instruction
+#[test]
+fn mmc5_with_every_kind_of_nametable() {
+    // Patterns, both CIRAM pages, the extended RAM and the fill all full of different
+    // bytes; then a layout of $5105 and a scroll that comes past all four quarters.
+    for layout in [0xE4, 0x44, 0x50, 0x55, 0x1B, 0x14, 0xD8, 0x4E, 0x72] {
+        for (control, x, y) in [(0x00, 0, 0), (0x20, 131, 100), (0x02, 5, 60)] {
+            let mut main = after_start(&pokes(&[(0x5105, 0x44), (0x2006, 0x00), (0x2006, 0x00)]));
+            // 40 pages of X ^ Y to $2007: $0000 to $27FF.
+            main.extend([
+                0xA0, 0x28, 0xA2, 0x00, 0x84, 0x10,
+                0x8A, 0x45, 0x10, 0x8D, 0x07, 0x20, 0xE8, 0xD0, 0xF7, 0x88, 0xD0, 0xF2,
+            ]);
+            main.extend(pokes(&[(0x2006, 0x3F), (0x2006, 0x00)]));
+            main.extend([0xA2, 0x1F, 0x8A, 0x8D, 0x07, 0x20, 0xCA, 0x10, 0xF9]);
+            main.extend(pokes(&[(0x5104, 0x02)]));
+            main.extend([
+                0xA2, 0x00, 0x8A, 0x9D, 0x00, 0x5C, 0x9D, 0x00, 0x5D, 0x9D, 0x00, 0x5E, 0x9D, 0x00, 0x5F,
+                0xE8, 0xD0, 0xF0,
+            ]);
+            main.extend(pokes(&[
+                (0x5104, 0x00), (0x5106, 0x55), (0x5107, 0x02), (0x5105, layout),
+                (0x2006, 0x00), (0x2006, 0x00), (0x2000, control), (0x2005, x), (0x2005, y), (0x2001, 0x1E),
+            ]));
+            let here = 0xE000 + main.len() as u16;
+            main.extend([0x4C, here as u8, (here >> 8) as u8]);
+            same_frame_by_frame(&format!("MMC5, $5105 = {layout:02X}"), &board(5, &main, &[RTI]), 13);
+        }
+    }
+}
+
 /// Each frame, with the sprites at $0000: the background at `before`, rendering on, the
 /// MMC3's IRQ at the `latch` + 1st rise of A12 that counts; `cycles` more than some 6,400
 /// later STA $2000; STX $2000 (12 dots apart, `a` and `x`); and as long after that the
