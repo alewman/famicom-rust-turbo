@@ -472,7 +472,8 @@ impl Ppu {
     /// - the low five bits, the latch's, when one of them has decayed.
     ///
     /// OAM and the sprite height only change by writes. Only known with rendering settled
-    /// (or off, when neither flag moves) and with no evaluation under way: at dots 0-64,
+    /// (or off, when neither flag moves, an OAM corruption that waits for it to start
+    /// included) and with no evaluation under way: at dots 0-64,
     /// or from 257 on, the OAM address 0, as the sprite fetches leave it.
     pub fn status_steady_until(&self) -> i64 {
         let now = self.time;
@@ -480,7 +481,7 @@ impl Ppu {
             || self.waking
             || self.fading != 0
             || self.dark
-            || self.oam_corrupt.is_some()
+            || (self.on && self.oam_corrupt.is_some())
             || self.on != (self.mask & 0x18 != 0)
         {
             return now;
