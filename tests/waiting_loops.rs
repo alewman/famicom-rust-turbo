@@ -29,13 +29,20 @@ fn same_frame_by_frame(name: &str, rom: &[u8], frames: u32) {
         while single.cpu.bus.ppu.frame < bulk.cpu.bus.ppu.frame {
             single.step();
         }
-        assert_eq!(bulk.instructions, single.instructions, "{name}, frame {frame}");
-        assert!(save_state(&bulk) == save_state(&single), "{name}: the state differs after frame {frame}");
+        assert_eq!(
+            bulk.instructions, single.instructions,
+            "{name}, frame {frame}"
+        );
+        assert!(
+            save_state(&bulk) == save_state(&single),
+            "{name}: the state differs after frame {frame}"
+        );
     }
 }
 
 const RTI: u8 = 0x40;
 /// SEI; CLD; LDX #$FF; TXS; then two waits for vblank.
+#[rustfmt::skip] // bytes by instruction
 const START: [u8; 15] = [
     0x78, 0xD8, 0xA2, 0xFF, 0x9A, 0x2C, 0x02, 0x20, 0x10, 0xFB, 0x2C, 0x02, 0x20, 0x10, 0xFB,
 ];
@@ -51,6 +58,7 @@ fn a_loop_that_reads_vram() {
     same_frame_by_frame("LDA $2007", &rom(&program, &[RTI], &[RTI]), 12);
 }
 
+#[rustfmt::skip] // bytes by instruction
 #[test]
 fn a_loop_that_reads_the_controller() {
     // LDA #1, STA $4016, LDA #0, STA $4016; loop: LDA $4016; LDA #0; JMP loop. The port shifts.
@@ -60,6 +68,7 @@ fn a_loop_that_reads_the_controller() {
     same_frame_by_frame("LDA $4016", &rom(&program, &[RTI], &[RTI]), 12);
 }
 
+#[rustfmt::skip] // bytes by instruction
 #[test]
 fn a_loop_that_reads_the_sound_status() {
     // The frame IRQ on ($4017 = 0) and masked; loop: LDA $4015; AND #$40; BEQ loop; then INC $00
@@ -72,6 +81,7 @@ fn a_loop_that_reads_the_sound_status() {
 
 /// $3F00 up: the palette; sprite 0 at `y`, a solid tile, and `more` sprites on one line;
 /// a solid background; rendering on. Then the loop given, at a page's start.
+#[rustfmt::skip] // bytes by instruction
 fn picture(y: u8, more: u8, wait: &[u8]) -> Vec<u8> {
     let mut p = after_start(&[
         // $2006 = $0000: tiles 0 and 1 solid (32 bytes of $FF).
@@ -103,6 +113,7 @@ fn picture(y: u8, more: u8, wait: &[u8]) -> Vec<u8> {
 
 /// loop: LDA $2002; NOP; AND #mask; BEQ loop; INC $10; LDA $2002; AND #mask; BNE -7;
 /// JMP $8100. The first loop is the longer, so that when it ends shows in what follows.
+#[rustfmt::skip] // bytes by instruction
 fn wait_for(mask: u8) -> [u8; 20] {
     [
         0xAD, 0x02, 0x20, 0xEA, 0x29, mask, 0xF0, 0xF8, 0xE6, 0x10, 0xAD, 0x02, 0x20, 0x29, mask, 0xD0, 0xF9, 0x4C, 0x00,
@@ -114,7 +125,11 @@ fn wait_for(mask: u8) -> [u8; 20] {
 fn a_loop_that_waits_for_sprite_0() {
     for y in [0, 1, 7, 30, 64, 100, 198, 230, 238, 239, 240] {
         let program = picture(y, 0, &wait_for(0x40));
-        same_frame_by_frame(&format!("sprite 0 at {y}"), &rom(&program, &[RTI], &[RTI]), 12);
+        same_frame_by_frame(
+            &format!("sprite 0 at {y}"),
+            &rom(&program, &[RTI], &[RTI]),
+            12,
+        );
     }
 }
 
@@ -124,7 +139,11 @@ fn a_loop_that_waits_for_overflow() {
     // finds something behind the eighth.
     for more in [6, 7, 8, 9, 20] {
         let program = picture(200, more, &wait_for(0x20));
-        same_frame_by_frame(&format!("{more} sprites"), &rom(&program, &[RTI], &[RTI]), 12);
+        same_frame_by_frame(
+            &format!("{more} sprites"),
+            &rom(&program, &[RTI], &[RTI]),
+            12,
+        );
     }
 }
 
@@ -134,6 +153,7 @@ fn a_loop_that_waits_for_vblank_with_sprites_on() {
     same_frame_by_frame("vblank", &rom(&program, &[RTI], &[RTI]), 12);
 }
 
+#[rustfmt::skip] // bytes by instruction
 #[test]
 fn a_loop_that_counts_in_memory_beside_an_nmi() {
     // NMI on; loop: INC $20; LDA $21; JMP loop; the NMI: INC $21; writes 300 bytes of
@@ -158,6 +178,7 @@ fn writes_to_vram_across_frames() {
     }
 }
 
+#[rustfmt::skip] // bytes by instruction
 #[test]
 fn a_loop_beside_the_frame_irq() {
     // $4017 = 0, CLI; loop: LDA $30; BEQ loop; LDA #0; STA $30; JMP loop. The IRQ: INC $30;

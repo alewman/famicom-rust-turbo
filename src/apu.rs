@@ -869,8 +869,7 @@ impl Mixer {
 
     #[inline(never)]
     fn tnd_level(triangle: u8, noise: u8, dmc: u8) -> f64 {
-        let tnd =
-            triangle as f64 / 8227.0 + noise as f64 / 12241.0 + dmc as f64 / 22638.0;
+        let tnd = triangle as f64 / 8227.0 + noise as f64 / 12241.0 + dmc as f64 / 22638.0;
         if tnd != 0.0 {
             159.79 / (1.0 / tnd + 100.0)
         } else {

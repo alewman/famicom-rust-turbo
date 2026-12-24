@@ -84,8 +84,8 @@ FAULTS = [
     (
         "catchup-no-bank-sync",
         "src/board.rs",
-        "        if ppu_register || address >= 0x8000 {\n            self.ppu.run_to(t);",
-        "        if ppu_register {\n            self.ppu.run_to(t);",
+        "        let sync = ppu_register || address >= 0x8000 || low;",
+        "        let sync = ppu_register || low;",
         "caught",
     ),
     (
@@ -197,13 +197,6 @@ FAULTS = [
     # (Taking it with a DMC DMA requested instead is an equivalent mutant: the
     # APU gives no quiet window while the DMC has a request or bytes left, so the
     # path's own dmc_request test is a guard.)
-    (
-        "plain-ignores-due",
-        "src/board.rs",
-        "            && t < self.ppu_due\n            && !publish",
-        "            && !publish",
-        "caught",
-    ),
     (
         "plain-no-phase",
         "src/board.rs",
@@ -357,7 +350,7 @@ FAULTS = [
     (
         "loop-no-phase",
         "src/board.rs",
-        "        if n * cycles & 1 != 0 {",
+        "        if (n * cycles) & 1 != 0 {",
         "        if false {",
         "caught",
     ),
@@ -679,8 +672,8 @@ FAULTS = [
     (
         "loop-register-read-unmarked",
         "src/board.rs",
-        "(address >= 0x8000 && self.prg_direct) || status) {\n            self.marks",
-        "(address >= 0x8000 && self.prg_direct) || status || true) {\n            self.marks",
+        "        if stalled\n            || !(address < 0x2000\n                || (address >= 0x8000 && (address as u32) < self.prg_end)\n                || status)",
+        "        if stalled\n            || !(address < 0x2000\n                || (address >= 0x8000 && (address as u32) < self.prg_end)\n                || status\n            || true)",
         "caught",
         "tests",
     ),

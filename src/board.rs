@@ -1022,13 +1022,7 @@ impl Board {
     /// before. Then only rounds that end two before it might give something else
     /// (`Ppu::status_steady_until`), or the next event or the run ends: the next round is
     /// run in full, and leaves the latch's times as the last read does.
-    pub(crate) fn idle_loop(
-        &mut self,
-        cycles: i64,
-        end: i64,
-        polls: bool,
-        frame: &Frame,
-    ) -> u64 {
+    pub(crate) fn idle_loop(&mut self, cycles: i64, end: i64, polls: bool, frame: &Frame) -> u64 {
         #[cfg(feature = "ablation")]
         if crate::ablation::SKIP_APU.load(std::sync::atomic::Ordering::Relaxed) {
             return 0;
@@ -1092,7 +1086,7 @@ impl Board {
             self.apu_pending += (more * cycles) as u32;
             n += more;
         }
-        if n * cycles & 1 != 0 {
+        if (n * cycles) & 1 != 0 {
             self.put = !self.put;
         }
         n as u64
@@ -1148,9 +1142,12 @@ impl Board {
             frame.dma_stalled = stalled;
         }
         // (A cartridge that sees every read must see these.)
-        let status =
-            (0x2000..0x4000).contains(&address) && address & 7 == 2 && !self.snoop_reads;
-        if stalled || !(address < 0x2000 || (address >= 0x8000 && (address as u32) < self.prg_end) || status) {
+        let status = (0x2000..0x4000).contains(&address) && address & 7 == 2 && !self.snoop_reads;
+        if stalled
+            || !(address < 0x2000
+                || (address >= 0x8000 && (address as u32) < self.prg_end)
+                || status)
+        {
             self.marks = self.marks.wrapping_add(1);
         }
         self.opcode_read = false;

@@ -1137,8 +1137,7 @@ impl Ppu {
                 .is_some_and(|view| view.ciram_nametables());
         // (Step 29.) A late board may lend a view for them; asked again at each tile until
         // it does.
-        let lends =
-            self.tell_time && !skip && self.octal.is_none() && !self.refill_from_fetch;
+        let lends = self.tell_time && !skip && self.octal.is_none() && !self.refill_from_fetch;
         let mut dot = first;
         while dot <= last {
             // Whole tiles, the first right of the left column: as many as there are.
@@ -1290,7 +1289,8 @@ impl Ppu {
     #[inline(always)]
     fn return_view(&mut self, fetches: i64, last: u16, t: i64) {
         self.chr_view = None;
-        self.cart.late_fetched(fetches, last, t - self.dot_ticks + 1);
+        self.cart
+            .late_fetched(fetches, last, t - self.dot_ticks + 1);
     }
 
     /// (Turbo, step 18.) The whole tiles from `dot` (a reload, 17 or later) to `last` in
@@ -1329,9 +1329,8 @@ impl Ppu {
         }
         let background = self.mux & 0x08 != 0;
         let sprites = self.mux & 0x10 != 0;
-        let ciram_page = |v: u16| {
-            (view.ciram_a10(0x2000 | (v & 0x0FFF)).unwrap_or(0) as usize) << 10
-        };
+        let ciram_page =
+            |v: u16| (view.ciram_a10(0x2000 | (v & 0x0FFF)).unwrap_or(0) as usize) << 10;
         let mut v = self.v;
         let mut page = ciram_page(v);
         let patterns = (((self.ctrl & 0x10) as u16) << 8) | (v >> 12);
@@ -1351,8 +1350,7 @@ impl Ppu {
         let mut dot = dot;
         let mut ends = (0u8, 0u8);
         while dot + 7 <= last {
-            let newest =
-                SPREAD[lo as usize] | (SPREAD[hi as usize] << 1) | NIBBLES[at as usize];
+            let newest = SPREAD[lo as usize] | (SPREAD[hi as usize] << 1) | NIBBLES[at as usize];
             let n = if !background {
                 0
             } else if fine == 0 {
@@ -1370,10 +1368,7 @@ impl Ppu {
                 for (p, out) in row.iter_mut().enumerate() {
                     *out = shown[((n >> (4 * p)) & 15) as usize];
                 }
-                ends = (
-                    table[((n >> 24) & 15) as usize],
-                    table[(n >> 28) as usize],
-                );
+                ends = (table[((n >> 24) & 15) as usize], table[(n >> 28) as usize]);
             } else {
                 // `sprite_mix`, right of the left column and left of pixel 255.
                 let mut values = [0u8; 8];
