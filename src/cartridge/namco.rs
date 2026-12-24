@@ -116,6 +116,23 @@ impl Namco108 {
 
 impl Cartridge for Namco108 {
     banked_field!(b);
+    // Turbo (step 27): only writes at $8000-$FFFF do anything, and the PPU side is look-ups:
+    // `Banked`'s, but for the 3425's nametables, which the registers wire (so no view).
+    fn ram_writes_pass(&self) -> bool {
+        true
+    }
+    fn ppu_passive(&self) -> bool {
+        true
+    }
+    fn irq_never(&self) -> bool {
+        true
+    }
+    fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
+        Some((&self.b.prg, self.b.prg_offsets))
+    }
+    fn chr_view(&self) -> Option<super::banked::ChrView> {
+        (self.kind != Kind::Namco3425).then(|| self.b.chr_view())
+    }
 
     fn cpu_write(&mut self, address: u16, value: u8, _t: i64) {
         if (0x8000..0xA000).contains(&address) {

@@ -228,3 +228,29 @@ macro_rules! banked_field {
         }
     };
 }
+
+/// (Turbo, step 27.) `banked_field!`, and what a board may say when nothing in it is its
+/// own but `cpu_write`, and that only at $8000-$FFFF (below, `base_cpu_write` or nothing):
+/// its PPU side is `Banked`'s look-ups, its ROM is read through `Banked`'s windows, it has
+/// no IRQ, and a write of RAM passes it by. Each board that uses it was read for that.
+#[macro_export]
+macro_rules! passive_board {
+    ($($field:tt)+) => {
+        $crate::banked_field!($($field)+);
+        fn ram_writes_pass(&self) -> bool {
+            true
+        }
+        fn ppu_passive(&self) -> bool {
+            true
+        }
+        fn irq_never(&self) -> bool {
+            true
+        }
+        fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
+            Some((&self.$($field)+.prg, self.$($field)+.prg_offsets))
+        }
+        fn chr_view(&self) -> Option<$crate::cartridge::banked::ChrView> {
+            Some(self.$($field)+.chr_view())
+        }
+    };
+}

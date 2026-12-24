@@ -9,7 +9,7 @@ use super::banked::{Banked, HORIZONTAL, SCREEN_A, SCREEN_B, VERTICAL};
 use super::connector::Cartridge;
 use super::flash::Flash;
 use super::ines::RomImage;
-use crate::banked_field;
+use crate::{banked_field, passive_board};
 
 /// Mapper 0: 16 or 32 KiB of PRG (16 KiB mirrored), 8 KiB of CHR, no registers.
 pub fn nrom(image: RomImage, cpu_cycle_ticks: i64) -> Banked {
@@ -244,7 +244,7 @@ pub struct BnRom {
 }
 
 impl Cartridge for BnRom {
-    banked_field!(b);
+    passive_board!(b);
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
             self.b.base_cpu_write(address, value, t);
@@ -311,7 +311,7 @@ impl GxRom {
 }
 
 impl Cartridge for GxRom {
-    banked_field!(b);
+    passive_board!(b);
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
             self.b.base_cpu_write(address, value, t);
@@ -406,7 +406,7 @@ impl Un1Rom {
 }
 
 impl Cartridge for Un1Rom {
-    banked_field!(u.b);
+    passive_board!(u.b);
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
             self.u.cpu_write(address, value, t);
@@ -435,7 +435,7 @@ impl UnRom180 {
 }
 
 impl Cartridge for UnRom180 {
-    banked_field!(b);
+    passive_board!(b);
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
             self.b.base_cpu_write(address, value, t);
@@ -467,7 +467,7 @@ impl CpRom {
 }
 
 impl Cartridge for CpRom {
-    banked_field!(b);
+    passive_board!(b);
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
             self.b.base_cpu_write(address, value, t);

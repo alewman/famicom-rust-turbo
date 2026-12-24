@@ -70,6 +70,27 @@ impl Mmc2 {
 impl Cartridge for Mmc2 {
     banked_field!(b);
 
+    fn ram_writes_pass(&self) -> bool {
+        true
+    }
+    // Turbo (step 27): the PPU's fetches switch the CHR banks, by their addresses alone and
+    // in their order; the CPU side sees nothing of it, there is no IRQ, and its own writes
+    // to the banks, latches' registers and mirroring are at $A000-$FFFF. (No CHR view:
+    // the banks move under the fetches, which so come here one by one.)
+    fn ppu_deferrable(&self) -> bool {
+        true
+    }
+    fn irq_quiet_until(&self, _now: i64) -> i64 {
+        i64::MAX
+    }
+    fn irq_never(&self) -> bool {
+        true
+    }
+    // Turbo: base_cpu_read's $8000-$FFFF is ROM through the four windows.
+    fn prg_rom_pages(&self) -> Option<(&[u8], [usize; 4])> {
+        Some((&self.b.prg, self.b.prg_offsets))
+    }
+
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
             self.b.base_cpu_write(address, value, t);

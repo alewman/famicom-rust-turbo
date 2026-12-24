@@ -28,7 +28,7 @@
 use super::banked::{Banked, HORIZONTAL, SCREEN_A, SCREEN_B, VERTICAL};
 use super::connector::Cartridge;
 use super::ines::RomImage;
-use crate::banked_field;
+use crate::{banked_field, passive_board};
 
 /// The board for `mapper` if this module builds it.
 pub fn build(
@@ -76,7 +76,7 @@ impl ColorDreams {
 }
 
 impl Cartridge for ColorDreams {
-    banked_field!(b);
+    passive_board!(b);
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
             self.b.base_cpu_write(address, value, t);
@@ -136,7 +136,7 @@ impl Camerica {
 }
 
 impl Cartridge for Camerica {
-    banked_field!(b);
+    passive_board!(b);
     fn cpu_write(&mut self, address: u16, value: u8, t: i64) {
         if address < 0x8000 {
             self.b.base_cpu_write(address, value, t);
