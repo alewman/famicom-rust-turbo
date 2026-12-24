@@ -6,7 +6,7 @@
 //! read reaches the cartridge, nametable-space reads through `ciram_a10`
 //! and pattern reads through `ppu_read`.
 
-use super::banked::Banked;
+use super::banked::{Banked, HORIZONTAL, SCREEN_A, SCREEN_B, VERTICAL};
 use super::connector::Cartridge;
 use super::ines::RomImage;
 use super::mmc5_sound::Mmc5Sound;
@@ -442,6 +442,51 @@ impl Cartridge for Mmc5 {
     }
     fn ppu_time(&mut self, t: i64) {
         self.late_idle(t);
+        self.late.last_read = t;
+    }
+    // Turbo (step 29): `read` and `ppu_read` over whole tiles or sprite slots, where they only
+    // count: no third matching read is remembered (`matches` under 2: a tile's four fetches
+    // go to a nametable, its attributes and twice the patterns, a slot's twice to one
+    // nametable address and twice to the patterns, so none is remembered between them, given
+    // that the nametable byte is not an attribute's, rows 30 and 31); no split and no extended
+    // attributes; CIRAM behind every nametable; and one CHR set for all of them, by the slots
+    // the count gives (`sprite_slot`).
+    fn late_view(&self, sprites: bool, v: u16, fetches: i64) -> Option<super::banked::ChrView> {
+        let (first, last) = ((self.fetch + 1) >> 2, (self.fetch + fetches) >> 2);
+        let slots = if sprites {
+            sprite_slot(first) && sprite_slot(last)
+        } else {
+            last < 32 || first >= 40
+        };
+        if self.matches >= 2
+            || self.in_split
+            || self.exram_mode == 1
+            || (self.split_control & 0x80 != 0 && self.exram_mode < 2)
+            || (v >> 5) & 31 >= 30
+            || !slots
+        {
+            return None;
+        }
+        let mirroring = match self.nametables {
+            [0, 1, 0, 1] => VERTICAL,
+            [0, 0, 1, 1] => HORIZONTAL,
+            [0, 0, 0, 0] => SCREEN_A,
+            [1, 1, 1, 1] => SCREEN_B,
+            _ => return None,
+        };
+        let set_b = self.sprites_8x16
+            && if self.in_frame && self.substitutions {
+                !sprites
+            } else {
+                self.last_chr_set_b
+            };
+        let offsets = if set_b { self.chr_b } else { self.chr_a };
+        Some(self.b.chr_view().with(offsets, mirroring))
+    }
+    fn late_fetched(&mut self, fetches: i64, address: u16, t: i64) {
+        self.fetch += fetches;
+        self.matches = 0;
+        self.last_read = address as i64;
         self.late.last_read = t;
     }
     // Turbo: the line rises when the scanline count reaches its target, one a line, 340 dots

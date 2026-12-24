@@ -46,6 +46,16 @@ pub struct ChrView {
 unsafe impl Send for ChrView {}
 
 impl ChrView {
+    /// The same bytes through other CHR offsets and another mirroring (the MMC5's).
+    pub fn with(self, chr_offsets: [usize; 8], mirroring: Mirroring) -> ChrView {
+        ChrView {
+            chr_offsets,
+            mirroring,
+            four_screen: false,
+            ..self
+        }
+    }
+
     /// `base_ciram_a10`.
     #[inline(always)]
     pub fn ciram_a10(&self, address: u16) -> Option<u8> {

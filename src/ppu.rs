@@ -808,6 +808,17 @@ impl Ppu {
         while dot <= last {
             // Turbo (step 14): a whole slot after the first (dots 265-320), at once.
             if dot > 257 && dot <= 313 && (dot - 257) & 7 == 0 && dot + 7 <= last {
+                // (Step 29: with a view a late board lends, for all the slots there are.)
+                let fetches = 4 * ((last.min(320) - dot + 1) >> 3) as i64;
+                if self.tell_time && self.borrow_view(true, fetches, self.time + 2 * ticks) {
+                    for _ in 0..fetches / 4 {
+                        self.sprite_slot(line, dot);
+                        dot += 8;
+                    }
+                    let pattern = self.sprite_pattern(line, self.fetch_y) | 8;
+                    self.return_view(fetches, pattern, self.time);
+                    continue;
+                }
                 self.sprite_slot(line, dot);
                 dot += 8;
                 continue;
@@ -826,6 +837,18 @@ impl Ppu {
                 && (!self.watch || (self.a12_level == Some(0) && self.ctrl & 0x10 == 0))
             {
                 self.first_tiles();
+                dot = 337;
+                continue;
+            }
+            if dot == 322
+                && last >= 336
+                && self.tell_time
+                && self.octal.is_none()
+                && !self.refill_from_fetch
+                && self.borrow_view(false, 8, self.time + ticks)
+            {
+                self.first_tiles();
+                self.return_view(8, self.bg_pattern(self.v) | 8, self.time);
                 dot = 337;
                 continue;
             }
@@ -1112,11 +1135,22 @@ impl Ppu {
                 .chr_view
                 .as_ref()
                 .is_some_and(|view| view.ciram_nametables());
+        // (Step 29.) A late board may lend a view for them; asked again at each tile until
+        // it does.
+        let lends =
+            self.tell_time && !skip && self.octal.is_none() && !self.refill_from_fetch;
         let mut dot = first;
         while dot <= last {
             // Whole tiles, the first right of the left column: as many as there are.
-            if runs && (dot - 1) & 7 == 0 && dot >= 17 && dot + 7 <= last {
+            let tiles = (dot - 1) & 7 == 0 && dot >= 17 && dot + 7 <= last;
+            let fetches = 4 * ((last - dot + 1) >> 3) as i64;
+            let lent = tiles && lends && self.borrow_view(false, fetches, at(dot + 1));
+            if tiles && (runs || lent) {
                 let (next, ends) = self.tiles_run(base, dot, last, &table, grey, emphasis);
+                if lent {
+                    // (`v` has moved along the row; the row of the pattern is the same.)
+                    self.return_view(fetches, self.bg_pattern(self.v) | 8, at(next - 1));
+                }
                 let x = (next - 3) as usize;
                 before = ((base + x - 1) as i64, ends.0, at(next - 2));
                 newest = ((base + x) as i64, ends.1, at(next - 1));
@@ -1241,6 +1275,22 @@ impl Ppu {
         self.dot = last;
         (self.prev_pixel, self.prev_value, self.prev_pixel_time) = before;
         (self.last_pixel, self.last_value, self.last_pixel_time) = newest;
+    }
+
+    /// (Turbo, step 29.) A late board's view (`Cartridge::late_view`) in `chr_view` for the
+    /// next `fetches`, the first at `t`; false, and only the time told, if it lends none.
+    /// `return_view` ends it.
+    #[inline(always)]
+    fn borrow_view(&mut self, sprites: bool, fetches: i64, t: i64) -> bool {
+        self.cart.ppu_time(t - self.dot_ticks + 1);
+        self.chr_view = self.cart.late_view(sprites, self.v, fetches);
+        self.chr_view.is_some()
+    }
+
+    #[inline(always)]
+    fn return_view(&mut self, fetches: i64, last: u16, t: i64) {
+        self.chr_view = None;
+        self.cart.late_fetched(fetches, last, t - self.dot_ticks + 1);
     }
 
     /// (Turbo, step 18.) The whole tiles from `dot` (a reload, 17 or later) to `last` in

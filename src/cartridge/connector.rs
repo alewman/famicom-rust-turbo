@@ -169,6 +169,20 @@ pub trait Cartridge: crate::state::Snapshot {
     /// after that cycle's start and not after its end (the PPU runs a dot when the time
     /// before it is still short of the cycle's end: so the dot's own, less a dot, plus one).
     fn ppu_time(&mut self, _t: i64) {}
+    /// (Step 29.) Whether the next `fetches` rendering fetches, whole tiles of the
+    /// background or whole sprite slots (`sprites`) of a line whose address is `v`, are plain
+    /// look-ups: then the view that makes them. The first one's time was told; after them
+    /// comes `late_fetched` in place of telling the rest one by one.
+    fn late_view(
+        &self,
+        _sprites: bool,
+        _v: u16,
+        _fetches: i64,
+    ) -> Option<crate::cartridge::banked::ChrView> {
+        None
+    }
+    /// Those fetches were made, the last one of `address`, at `t` (as `ppu_time` has it).
+    fn late_fetched(&mut self, _fetches: i64, _address: u16, _t: i64) {}
     /// All of PRG ROM, for a board whose windows may hold something else at power-on.
     fn prg_rom_all(&self) -> Option<&[u8]> {
         None
