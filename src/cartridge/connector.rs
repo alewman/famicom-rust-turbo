@@ -209,8 +209,9 @@ pub trait Cartridge: crate::state::Snapshot {
     ) -> Option<crate::cartridge::banked::ChrView> {
         None
     }
-    /// Those fetches were made, the last one of `address`, at `t` (as `ppu_time` has it).
-    fn late_fetched(&mut self, _fetches: i64, _address: u16, _t: i64) {}
+    /// Those fetches were made, the last one of `address`, at `t` (as `ppu_time` has it); the
+    /// last tile's or slot's first one was of the nametable's place `v`.
+    fn late_fetched(&mut self, _fetches: i64, _address: u16, _t: i64, _v: u16) {}
     /// (Step 32.) A view good until a fetch of tile $FD's or $FE's upper pattern plane, which
     /// may switch the banks (`ppu_read`): the MMC2 and MMC4. The PPU makes that fetch's call
     /// after it, and asks for the view again.

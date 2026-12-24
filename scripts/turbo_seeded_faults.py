@@ -190,8 +190,8 @@ FAULTS = [
     (
         "tile-pattern-swap",
         "src/cartridge/banked.rs",
-        "unsafe { (*self.chr.add(i), *self.chr.add(i + 8)) }",
-        "unsafe { (*self.chr.add(i + 8), *self.chr.add(i)) }",
+        "            return (nt, ciram[(page | attribute) & 0x7FF], lo, hi);",
+        "            return (nt, ciram[(page | attribute) & 0x7FF], hi, lo);",
         "caught",
     ),
     (
@@ -960,6 +960,41 @@ FAULTS = [
         "src/cartridge/sunsoft.rs",
         "        if !self.rom_nametables {\n            return Some(view);",
         "        if true {\n            return Some(view);",
+        "caught",
+        "tests",
+    ),
+    # Step 37, the MMC5's extended attributes through the view: the plain view lent in their
+    # place, the tile's colours without its bank, the byte the board remembers not kept, and
+    # the place it is of taken a tile late.
+    (
+        "extended-as-plain",
+        "src/cartridge/mmc5.rs",
+        "        if self.exram_mode == 1 && !sprites {\n            return view",
+        "        if false {\n            return view",
+        "caught",
+        "tests",
+    ),
+    (
+        "extended-no-bank",
+        "src/cartridge/banked.rs",
+        "let bank = high | (byte as usize & 0x3F);",
+        "let bank = high;",
+        "caught",
+        "tests",
+    ),
+    (
+        "extended-byte-not-kept",
+        "src/cartridge/mmc5.rs",
+        "            self.ext_tile = self.exram[v as usize & 0x3FF];\n        }\n        self.fetch",
+        "        }\n        self.fetch",
+        "caught",
+        "tests",
+    ),
+    (
+        "extended-place-late",
+        "src/ppu.rs",
+        "            v => v - 1,\n        };\n        self.cart",
+        "            v => v,\n        };\n        self.cart",
         "caught",
         "tests",
     ),

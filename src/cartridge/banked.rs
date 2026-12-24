@@ -42,6 +42,9 @@ pub struct ChrView {
     /// (Step 36.) The two nametables that CIRAM's halves would be, in CHR instead (Sunsoft-4):
     /// where each begins.
     pages: Option<[usize; 2]>,
+    /// (Step 37.) The MMC5's extended attributes, for background tiles: its RAM (1 KiB), whose
+    /// byte at a tile's place has the tile's colours and 4 KiB bank, and the banks' upper bits.
+    extended: Option<(*const u8, usize)>,
 }
 
 // SAFETY: the bytes are read through the view only while no other thread writes
@@ -65,6 +68,69 @@ impl ChrView {
             pages: Some(pages),
             ..self
         }
+    }
+
+    /// The same for background tiles with the MMC5's extended attributes; None if CHR is not of
+    /// a size that wraps by a mask.
+    pub fn with_extended(self, ram: &[u8; 0x400], high: u16) -> Option<ChrView> {
+        (self.chr_len.is_power_of_two() && self.chr_len >= 0x1000).then_some(ChrView {
+            extended: Some((ram.as_ptr(), (high as usize) << 6)),
+            ..self
+        })
+    }
+
+    /// Nothing but CIRAM and the eight windows: `tile::<true>` may be asked.
+    #[inline(always)]
+    pub fn plain(&self) -> bool {
+        self.pages.is_none() && self.extended.is_none()
+    }
+
+    /// The four fetches of the background tile at `v`: the nametable's and the attributes'
+    /// byte and the pattern's two. `page` as for `nametable`; `patterns` the pattern table
+    /// and the row in the tile.
+    #[inline(always)]
+    pub fn tile<const PLAIN: bool>(
+        &self,
+        ciram: &[u8; 0x800],
+        page: usize,
+        v: u16,
+        patterns: u16,
+    ) -> (u8, u8, u8, u8) {
+        let place = v as usize & 0x3FF;
+        let attribute = 0x3C0 | ((v as usize >> 4) & 0x38) | ((v as usize >> 2) & 7);
+        if PLAIN {
+            debug_assert!(self.plain());
+            let nt = ciram[(page | place) & 0x7FF];
+            let (lo, hi) = self.pattern_pair(patterns | ((nt as u16) << 4));
+            return (nt, ciram[(page | attribute) & 0x7FF], lo, hi);
+        }
+        let nt = self.nametable(ciram, page, place);
+        let pattern = patterns | ((nt as u16) << 4);
+        let Some((ram, high)) = self.extended else {
+            let (lo, hi) = self.pattern_pair(pattern);
+            return (nt, self.nametable(ciram, page, attribute), lo, hi);
+        };
+        // SAFETY: `place` is under $400, the RAM's length; see the type's note.
+        let byte = unsafe { *ram.add(place) };
+        let bank = high | (byte as usize & 0x3F);
+        let i = ((bank << 12) | (pattern as usize & 0xFFF)) & (self.chr_len - 1);
+        assert!(i + 8 < self.chr_len);
+        // SAFETY: in bounds (just checked); see the type's note.
+        let (lo, hi) = unsafe { (*self.chr.add(i), *self.chr.add(i + 8)) };
+        (nt, (byte >> 6) * 0x55, lo, hi)
+    }
+
+    /// `tile::<false>`, out of the way of the others' code.
+    #[cold]
+    #[inline(never)]
+    pub fn tile_of_any_view(
+        &self,
+        ciram: &[u8; 0x800],
+        page: usize,
+        v: u16,
+        patterns: u16,
+    ) -> (u8, u8, u8, u8) {
+        self.tile::<false>(ciram, page, v, patterns)
     }
 
     /// A nametable's or attribute's byte: `page` 0 or $400 (A10 as the mirroring makes it),
@@ -271,6 +337,7 @@ impl Banked {
             vram: self.vram.as_ptr(),
             vram_len: self.vram.len(),
             pages: None,
+            extended: None,
         }
     }
 

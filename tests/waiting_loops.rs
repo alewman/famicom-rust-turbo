@@ -53,6 +53,26 @@ fn same_frame_by_frame(name: &str, rom: &[u8], frames: u32) {
     same_with(name, rom, frames, |_| {});
 }
 
+/// The same in mid-frame: after `frames`, `stops` runs of 997 cycles, a state at the end of
+/// each (they end at another dot of another line every time).
+fn same_at_odd_stops(name: &str, rom: &[u8], frames: u32, stops: u32) {
+    let machine = || System::machine_for(rom).unwrap();
+    let mut bulk = System::from_rom(rom, machine(), None).unwrap();
+    let mut single = System::from_rom(rom, machine(), None).unwrap();
+    single.cpu.bus.every_cycle = true;
+    bulk.run_frames(frames as u64);
+    for stop in 0..=stops {
+        while single.cycles() < bulk.cycles() {
+            single.step();
+        }
+        assert!(
+            save_state(&bulk) == save_state(&single),
+            "{name}: the state differs at stop {stop}"
+        );
+        bulk.run_cycles(997);
+    }
+}
+
 /// The same with something plugged in.
 fn same_with(name: &str, rom: &[u8], frames: u32, plug: impl Fn(&mut System)) {
     let new = || {
@@ -469,9 +489,13 @@ fn sunsoft_4_with_its_nametables_in_chr() {
 #[test]
 fn mmc5_with_every_kind_of_nametable() {
     // Patterns, both CIRAM pages, the extended RAM and the fill all full of different
-    // bytes; then a layout of $5105 and a scroll that comes past all four quarters.
+    // bytes; then a layout of $5105 and a scroll that comes past all four quarters,
+    // with the extended RAM a nametable (mode 0) and the tiles' attributes (mode 1).
     for layout in [0xE4, 0x44, 0x50, 0x55, 0x1B, 0x14, 0xD8, 0x4E, 0x72] {
-        for (control, x, y) in [(0x00, 0, 0), (0x20, 131, 100), (0x02, 5, 60)] {
+        for (control, x, y, mode) in [
+            (0x00, 0, 0, 0), (0x20, 131, 100, 0), (0x02, 5, 60, 0),
+            (0x00, 0, 0, 1), (0x20, 131, 100, 1), (0x12, 5, 60, 1),
+        ] {
             let mut main = after_start(&pokes(&[(0x5105, 0x44), (0x2006, 0x00), (0x2006, 0x00)]));
             // 40 pages of X ^ Y to $2007: $0000 to $27FF.
             main.extend([
@@ -486,12 +510,17 @@ fn mmc5_with_every_kind_of_nametable() {
                 0xE8, 0xD0, 0xF0,
             ]);
             main.extend(pokes(&[
-                (0x5104, 0x00), (0x5106, 0x55), (0x5107, 0x02), (0x5105, layout),
+                (0x5104, mode), (0x5130, 0x01), (0x5106, 0x55), (0x5107, 0x02), (0x5105, layout),
                 (0x2006, 0x00), (0x2006, 0x00), (0x2000, control), (0x2005, x), (0x2005, y), (0x2001, 0x1E),
             ]));
             let here = 0xE000 + main.len() as u16;
             main.extend([0x4C, here as u8, (here >> 8) as u8]);
-            same_frame_by_frame(&format!("MMC5, $5105 = {layout:02X}"), &board(5, &main, &[RTI]), 13);
+            let name = format!("MMC5, $5105 = {layout:02X}, $5104 = {mode}");
+            let rom = board(5, &main, &[RTI]);
+            same_frame_by_frame(&name, &rom, 13);
+            if layout == 0xE4 {
+                same_at_odd_stops(&name, &rom, 12, 90);
+            }
         }
     }
 }

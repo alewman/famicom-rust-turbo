@@ -472,8 +472,8 @@ impl Cartridge for Mmc5 {
     // count: no third matching read is remembered (`matches` under 2: a tile's four fetches
     // go to a nametable, its attributes and twice the patterns, a slot's twice to one
     // nametable address and twice to the patterns, so none is remembered between them, given
-    // that the nametable byte is not an attribute's, rows 30 and 31); no split and no extended
-    // attributes; CIRAM behind the nametables of the row; and one CHR set for all of them, by the slots
+    // that the nametable byte is not an attribute's, rows 30 and 31); no split; extended
+    // attributes (step 37) only while they count; CIRAM behind the nametables of the row; and one CHR set for all of them, by the slots
     // the count gives (`sprite_slot`).
     fn late_view(&self, sprites: bool, v: u16, fetches: i64) -> Option<super::banked::ChrView> {
         let (first, last) = ((self.fetch + 1) >> 2, (self.fetch + fetches) >> 2);
@@ -484,7 +484,7 @@ impl Cartridge for Mmc5 {
         };
         if self.matches >= 2
             || self.in_split
-            || self.exram_mode == 1
+            || (self.exram_mode == 1 && !sprites && !(self.in_frame && self.substitutions))
             || (self.split_control & 0x80 != 0 && self.exram_mode < 2)
             || (v >> 5) & 31 >= 30
             || !slots
@@ -508,9 +508,17 @@ impl Cartridge for Mmc5 {
                 self.last_chr_set_b
             };
         let offsets = if set_b { self.chr_b } else { self.chr_a };
-        Some(self.b.chr_view().with(offsets, mirroring))
+        let view = self.b.chr_view().with(offsets, mirroring);
+        if self.exram_mode == 1 && !sprites {
+            return view.with_extended(&self.exram, self.chr_high);
+        }
+        Some(view)
     }
-    fn late_fetched(&mut self, fetches: i64, address: u16, t: i64) {
+    fn late_fetched(&mut self, fetches: i64, address: u16, t: i64, v: u16) {
+        if self.exram_mode == 1 {
+            // (`tile`, of the last tile or slot.)
+            self.ext_tile = self.exram[v as usize & 0x3FF];
+        }
         self.fetch += fetches;
         self.matches = 0;
         self.last_read = address as i64;

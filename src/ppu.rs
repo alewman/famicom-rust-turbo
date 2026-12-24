@@ -821,7 +821,7 @@ impl Ppu {
                         dot += 8;
                     }
                     let pattern = self.sprite_pattern(line, self.fetch_y) | 8;
-                    self.return_view(fetches, pattern, self.time);
+                    self.return_view(fetches, pattern, self.time, false);
                     continue;
                 }
                 if self.latching && self.octal.is_none() && !self.refill_from_fetch {
@@ -868,7 +868,7 @@ impl Ppu {
                 && self.borrow_view(false, 8, self.time + ticks)
             {
                 self.first_tiles();
-                self.return_view(8, self.bg_pattern(self.v) | 8, self.time);
+                self.return_view(8, self.bg_pattern(self.v) | 8, self.time, true);
                 dot = 337;
                 continue;
             }
@@ -1060,11 +1060,12 @@ impl Ppu {
             }
             let v = self.v;
             let page = (view.ciram_a10(0x2000 | (v & 0x0FFF)).unwrap_or(0) as usize) << 10;
-            let ciram = &self.ciram;
-            self.nt_latch = view.nametable(ciram, page, v as usize & 0x3FF);
-            let attribute = Self::attribute_address(v) as usize & 0x3FF;
-            self.at_byte = view.nametable(ciram, page, attribute);
-            (self.lo_latch, self.hi_latch) = view.pattern_pair(self.bg_pattern(v));
+            let patterns = (((self.ctrl & 0x10) as u16) << 8) | (v >> 12);
+            (self.nt_latch, self.at_byte, self.lo_latch, self.hi_latch) = if view.plain() {
+                view.tile::<true>(&self.ciram, page, v, patterns)
+            } else {
+                view.tile_of_any_view(&self.ciram, page, v, patterns)
+            };
             self.at_latch = (self.at_byte >> (((v >> 4) & 4) | (v & 2))) & 3;
             self.v = if v & 0x1F == 31 {
                 (v & !0x1F) ^ 0x0400
@@ -1179,13 +1180,18 @@ impl Ppu {
                 if self.watch {
                     self.latches_of_a_tile(at(dot), high);
                 }
-                let (next, ends) = self.tiles_run(base, dot, last, &table, grey, emphasis);
+                // (Step 37: the loop twice, for a view of CIRAM and the windows and for others.)
+                let (next, ends) = if self.chr_view.as_ref().is_some_and(|view| view.plain()) {
+                    self.tiles_run::<true>(base, dot, last, &table, grey, emphasis)
+                } else {
+                    self.tiles_run_of_any_view(base, dot, last, &table, grey, emphasis)
+                };
                 if self.watch && next - dot > 8 {
                     self.latches_of_a_tile(at(next - 8), high);
                 }
                 if lent {
                     // (`v` has moved along the row; the row of the pattern is the same.)
-                    self.return_view(fetches, self.bg_pattern(self.v) | 8, at(next - 1));
+                    self.return_view(fetches, self.bg_pattern(self.v) | 8, at(next - 1), true);
                 }
                 if latch {
                     self.chr_view = None;
@@ -1353,10 +1359,32 @@ impl Ppu {
     }
 
     #[inline(always)]
-    fn return_view(&mut self, fetches: i64, last: u16, t: i64) {
+    fn return_view(&mut self, fetches: i64, last: u16, t: i64, tiles: bool) {
         self.chr_view = None;
+        // The place of the last tile (`v` is past it), or of the slots' garbage fetches.
+        let v = match self.v {
+            v if !tiles => v,
+            v if v & 0x1F == 0 => (v ^ 0x0400) | 0x1F,
+            v => v - 1,
+        };
         self.cart
-            .late_fetched(fetches, last, t - self.dot_ticks + 1);
+            .late_fetched(fetches, last, t - self.dot_ticks + 1, v);
+    }
+
+    /// (Step 37.) `tiles_run` for a view that is not plain: apart, so that the loop most games
+    /// run in keeps its place in the CPU's small instruction cache.
+    #[cold]
+    #[inline(never)]
+    fn tiles_run_of_any_view(
+        &mut self,
+        base: usize,
+        dot: i32,
+        last: i32,
+        table: &[u8; 16],
+        grey: u16,
+        emphasis: u16,
+    ) -> (i32, (u8, u8)) {
+        self.tiles_run::<false>(base, dot, last, table, grey, emphasis)
     }
 
     /// (Turbo, step 18.) The whole tiles from `dot` (a reload, 17 or later) to `last` in
@@ -1374,7 +1402,7 @@ impl Ppu {
     /// the pixels are 8 nibbles out of three words in a row, from the last one of the
     /// oldest (x = 0) or from nibble x - 1 of the middle one.
     #[inline(never)]
-    fn tiles_run(
+    fn tiles_run<const PLAIN: bool>(
         &mut self,
         base: usize,
         dot: i32,
@@ -1469,11 +1497,14 @@ impl Ppu {
             bytes_before = bytes;
             bytes = lo as u32 | ((hi as u32) << 8) | PLANES[at as usize];
             // The next tile's four fetches.
-            let ciram = &self.ciram;
-            nt = view.nametable(ciram, page, v as usize & 0x3FF);
-            let attribute = 0x3C0 | ((v as usize >> 4) & 0x38) | ((v as usize >> 2) & 7);
-            at_byte = view.nametable(ciram, page, attribute);
-            (lo, hi) = view.pattern_pair(patterns | ((nt as u16) << 4));
+            if PLAIN {
+                nt = self.ciram[(page | (v as usize & 0x3FF)) & 0x7FF];
+                at_byte = self.ciram
+                    [(page | 0x3C0 | ((v as usize >> 4) & 0x38) | ((v as usize >> 2) & 7)) & 0x7FF];
+                (lo, hi) = view.pattern_pair(patterns | ((nt as u16) << 4));
+            } else {
+                (nt, at_byte, lo, hi) = view.tile::<false>(&self.ciram, page, v, patterns);
+            }
             at = (at_byte >> (((v >> 4) & 4) | (v & 2))) & 3;
             if v & 0x1F == 31 {
                 v = (v & !0x1F) ^ 0x0400;
