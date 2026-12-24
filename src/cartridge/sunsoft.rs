@@ -108,9 +108,6 @@ impl Cartridge for Fme7 {
             .iter()
             .all(|volume| volume & 0x1F == 0)
     }
-    fn late_still(&self) -> bool {
-        self.silent()
-    }
     passive_clocked_board!(b);
     late_clock!(b);
     fn late_irq_in(&self) -> i64 {

@@ -835,6 +835,22 @@ FAULTS = [
         "caught",
         "tests",
     ),
+    # Step 33, the APU's clocks between a heard sound chip's changes: the level taken a cycle
+    # early, and a chip that sounds taken for a silent one. (Cases: rung 5's dumps.)
+    (
+        "loud-level-a-cycle-early",
+        "src/board.rs",
+        "            self.ppu.cart.sound_until(first);\n",
+        "            self.ppu.cart.sound_until(first + self.cycle_ticks);\n",
+        "caught",
+    ),
+    (
+        "loud-taken-for-silent",
+        "src/board.rs",
+        "        self.loud = self.route_audio && !self.ppu.cart.silent();\n",
+        "        self.loud = false;\n",
+        "caught",
+    ),
 ]
 
 

@@ -781,6 +781,10 @@ impl Vrc6 {
 
 impl Cartridge for Vrc6 {
     passive_clocked_board!(b);
+    late_clock!(b);
+    fn late_irq_in(&self) -> i64 {
+        self.vrc_irq.quiet_m2()
+    }
     fn counts_m2(&self) -> bool {
         true
     }
@@ -931,6 +935,10 @@ impl Vrc7 {
 
 impl Cartridge for Vrc7 {
     passive_clocked_board!(b);
+    late_clock!(b);
+    fn late_irq_in(&self) -> i64 {
+        self.vrc_irq.quiet_m2()
+    }
     fn counts_m2(&self) -> bool {
         true
     }

@@ -172,6 +172,16 @@ pub trait Cartridge: crate::state::Snapshot {
     fn silent(&self) -> bool {
         false
     }
+    /// (Step 33.) `late_until` for the sound alone, the PPU perhaps still behind.
+    fn sound_until(&mut self, t: i64) {
+        self.late_until(t);
+    }
+    /// After `sound_until(t)`: how many clocks of the APU from the cycle that ends at `t`, up
+    /// to `most`, get the level `expansion` gives now. The cartridge is clocked for all of
+    /// them but the last, whose clock may move it.
+    fn sound_run(&mut self, _t: i64, _most: u32) -> u32 {
+        1
+    }
     /// Whether, after an access, the rest may still run late.
     fn late_still(&self) -> bool {
         true
@@ -368,6 +378,19 @@ macro_rules! late_clock {
                 let now = self.$($field)+.clocked;
                 self.m2(now);
             }
+        }
+        fn sound_run(&mut self, _t: i64, most: u32) -> u32 {
+            let ticks = self.$($field)+.cpu_cycle_ticks;
+            let level = self.expansion().to_bits();
+            for clocks in 1..most {
+                self.$($field)+.clocked += ticks;
+                let now = self.$($field)+.clocked;
+                self.m2(now);
+                if self.expansion().to_bits() != level {
+                    return clocks;
+                }
+            }
+            most
         }
         fn late_end(&mut self, done: i64) {
             let ticks = self.$($field)+.cpu_cycle_ticks;

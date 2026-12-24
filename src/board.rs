@@ -114,6 +114,10 @@ pub struct Board {
     /// next cycle takes over.
     late_from: i64,
     level_moved: bool,
+    /// (Turbo, step 33.) Its sound is heard, and moves by itself: the APU's clocks are run
+    /// between the chip's changes (`loud_flush`), `apu_at` the end of the last cycle clocked.
+    loud: bool,
+    apu_at: i64,
     /// (Step 31.) With `late`: the end of the cycle that may bring its line up by itself.
     late_irq_at: i64,
     /// (Turbo.) Moved on by every CPU cycle that is more than a read of RAM or of the
@@ -296,6 +300,8 @@ impl Board {
             late_low: false,
             late_from: 0,
             level_moved: false,
+            loud: false,
+            apu_at: 0,
             late_irq_at: i64::MAX,
             marks: 0,
             status_seen: 0x80,
@@ -364,10 +370,10 @@ impl Board {
                 .pads
                 .iter_mut()
                 .all(|pad| pad.as_any_mut().is::<StandardController>());
-        // (Step 31: a passive board's own clock too, unless its sound is heard.)
+        // (Step 31: a passive board's own clock too.)
         self.late = alone
             && !deferrable
-            && (!passive || (self.counts_m2 && (!self.route_audio || self.ppu.cart.silent())))
+            && (!passive || self.counts_m2)
             && self.ppu.cart.late_begin(self.t);
         self.catch_up = alone && (passive || deferrable || self.late);
         self.late_low = self.late && self.ppu.cart.late_low();
@@ -376,6 +382,8 @@ impl Board {
         self.late_irq_from(self.t);
         self.late_from = self.t;
         self.level_moved = false;
+        self.apu_at = self.t;
+        self.loud = self.late && self.route_audio && !self.ppu.cart.silent();
         if self.late && self.route_audio {
             self.apu.expansion = self.ppu.cart.expansion();
         }
@@ -430,7 +438,7 @@ impl Board {
                 }
             }
             if self.threads_on {
-                self.apu_offload = !self.route_audio || self.late;
+                self.apu_offload = (!self.route_audio || self.late) && !self.loud;
                 self.apu_given_at_flush = 0;
                 if let Some(worker) = &mut self.worker {
                     worker.start(&mut self.ppu, &mut self.apu);
@@ -519,7 +527,28 @@ impl Board {
         self.apu_pending = 0;
         if pending != 0 {
             // All counted inside the quiet window quiet_clocks gave.
-            self.apu.run_quiet(pending);
+            if self.loud {
+                self.loud_flush(pending);
+            } else {
+                self.apu.run_quiet(pending);
+            }
+        }
+    }
+
+    /// (Turbo, step 33.) `n` quiet clocks with a late board's sound chip heard. One cycle at a
+    /// time, a clock's sum takes the level the chip gives after the cycle before, then the
+    /// chip has its own cycle: so a stretch over which the level stays is `run_quiet`'s.
+    #[inline(never)]
+    fn loud_flush(&mut self, n: u32) {
+        let mut left = n;
+        while left != 0 {
+            let first = self.apu_at + self.cycle_ticks;
+            self.ppu.cart.sound_until(first);
+            self.apu.expansion = self.ppu.cart.expansion();
+            let clocks = self.ppu.cart.sound_run(first, left);
+            self.apu.run_quiet(clocks);
+            self.apu_at += clocks as i64 * self.cycle_ticks;
+            left -= clocks;
         }
     }
 
@@ -649,13 +678,14 @@ impl Board {
         self.ppu_due = i64::MIN;
         self.prg_end = 0;
         if self.late {
-            if self.route_audio && !self.level_moved && done > self.late_from {
+            if self.route_audio && !self.loud && !self.level_moved && done > self.late_from {
                 // What the last cycle's clock was given: the level after the one before it.
                 // (Silent, but the chip's first mix makes its 0 a -0, which a state holds.)
                 self.ppu.cart.late_until(done);
                 self.apu.expansion = self.ppu.cart.expansion();
             }
             self.level_moved = false;
+            self.loud = false;
             self.late = false;
             self.late_low = false;
             self.late_irq_at = i64::MAX;
@@ -800,6 +830,8 @@ impl Board {
             if self.level_moved {
                 self.apu_flush();
                 self.level_moved = false;
+                // (A chip may take a write over in its next cycle only.)
+                self.ppu.cart.sound_until(t);
             }
             self.apu.expansion = self.ppu.cart.expansion();
         }
@@ -813,6 +845,11 @@ impl Board {
             self.put = !self.put;
         } else {
             self.apu_flush();
+            if self.loud {
+                self.ppu.cart.sound_until(t);
+                self.apu.expansion = self.ppu.cart.expansion();
+                self.apu_at = t;
+            }
             if !skip {
                 self.apu.clock();
             } else {
@@ -1287,6 +1324,9 @@ impl Board {
         // (Of a late board the writes that can matter to it.)
         let told = self.late && (address >= 0x8000 || (self.late_low && sync));
         if told {
+            if self.route_audio {
+                self.apu_flush();
+            }
             self.ppu.cart.late_until(t);
         }
         if address < 0x2000 {
@@ -1339,6 +1379,9 @@ impl Board {
     fn late_irq_now(&mut self) {
         let t = self.t;
         self.ppu_join(3);
+        if self.loud {
+            self.apu_flush();
+        }
         self.ppu.cart.late_until(t + self.cycle_ticks);
         self.late_irq_from(t);
         self.cart_irq_seen = self.ppu.cart.irq();
@@ -1353,8 +1396,14 @@ impl Board {
         self.late_irq_from(t - self.cycle_ticks);
         self.cart_irq_seen = self.ppu.cart.irq();
         self.ppu_due = self.next_due();
+        self.loud = self.route_audio && !self.ppu.cart.silent();
+        self.apu_at = t;
+        #[cfg(feature = "threads")]
+        {
+            self.apu_offload = (!self.route_audio || self.late) && !self.loud;
+        }
         // (The level from the next cycle's clock on: so that one is not a plain one.)
-        self.level_moved = self.route_audio;
+        self.level_moved = self.route_audio && !self.loud;
         if !self.ppu.cart.late_still() {
             self.end_catch_up_at(t - self.cycle_ticks);
         }
@@ -1412,6 +1461,9 @@ impl Board {
             // (Step 28: what the fetches did shows here, and reading may change the line.)
             self.ppu_join(4);
             self.ppu.run_to(t);
+            if self.loud {
+                self.apu_flush();
+            }
             self.ppu.cart.late_until(t);
             let value = self.cart_read(address, t);
             self.ppu_rescheduled();

@@ -404,8 +404,8 @@ impl Cartridge for Mmc5 {
     fn prg_rom_all(&self) -> Option<&[u8]> {
         Some(&self.b.prg)
     }
-    // Turbo: with no pulse sounding, what the sound chip gives moves only by writes, and
-    // clocking it late changes nothing else.
+    // Turbo: the sound chip is clocked late, by itself (step 33): with no pulse sounding what
+    // it gives moves only by writes. Not in read mode, where reads of ROM play.
     fn late_begin(&mut self, now: i64) -> bool {
         if !self.late_still() {
             return false;
@@ -421,10 +421,27 @@ impl Cartridge for Mmc5 {
         true
     }
     fn late_still(&self) -> bool {
-        self.sound.pulses.iter().all(|pulse| pulse.length == 0) && !self.sound.read_mode
+        !self.sound.read_mode
+    }
+    fn silent(&self) -> bool {
+        self.sound.pulses.iter().all(|pulse| pulse.length == 0)
     }
     fn late_until(&mut self, t: i64) {
         self.late_idle(t);
+        self.sound_until(t);
+    }
+    fn sound_run(&mut self, _t: i64, most: u32) -> u32 {
+        let level = self.sound.expansion.to_bits();
+        for clocks in 1..most {
+            self.late.sound += self.b.cpu_cycle_ticks;
+            self.sound.m2();
+            if self.sound.expansion.to_bits() != level {
+                return clocks;
+            }
+        }
+        most
+    }
+    fn sound_until(&mut self, t: i64) {
         let ticks = self.b.cpu_cycle_ticks;
         while self.late.sound < t - ticks {
             self.late.sound += ticks;
