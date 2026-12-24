@@ -168,6 +168,10 @@ pub trait Cartridge: crate::state::Snapshot {
     fn late_low(&self) -> bool {
         false
     }
+    /// Whether a sound chip gives one level whatever its clocks, until the next write.
+    fn silent(&self) -> bool {
+        false
+    }
     /// Whether, after an access, the rest may still run late.
     fn late_still(&self) -> bool {
         true

@@ -107,6 +107,10 @@ pub struct Board {
     /// (Turbo, step 28.) A late board's run (`Cartridge::late_begin`).
     late: bool,
     late_low: bool,
+    /// Its run's beginning; and whether a write may have moved its sound's level, which the
+    /// next cycle takes over.
+    late_from: i64,
+    level_moved: bool,
     /// (Step 31.) With `late`: the end of the cycle that may bring its line up by itself.
     late_irq_at: i64,
     /// (Turbo.) Moved on by every CPU cycle that is more than a read of RAM or of the
@@ -286,6 +290,8 @@ impl Board {
             prg_end: 0,
             late: false,
             late_low: false,
+            late_from: 0,
+            level_moved: false,
             late_irq_at: i64::MAX,
             marks: 0,
             status_seen: 0x80,
@@ -356,13 +362,15 @@ impl Board {
         // (Step 31: a passive board's own clock too, unless its sound is heard.)
         self.late = alone
             && !deferrable
-            && (!passive || (self.counts_m2 && !self.route_audio))
+            && (!passive || (self.counts_m2 && (!self.route_audio || self.ppu.cart.silent())))
             && self.ppu.cart.late_begin(self.t);
         self.catch_up = alone && (passive || deferrable || self.late);
         self.late_low = self.late && self.ppu.cart.late_low();
         self.ppu.tell_time = self.late_low;
         self.ppu.latching = deferrable && self.catch_up && self.ppu.cart.latch_view().is_some();
         self.late_irq_from(self.t);
+        self.late_from = self.t;
+        self.level_moved = false;
         if self.late && self.route_audio {
             self.apu.expansion = self.ppu.cart.expansion();
         }
@@ -636,6 +644,13 @@ impl Board {
         self.ppu_due = i64::MIN;
         self.prg_end = 0;
         if self.late {
+            if self.route_audio && !self.level_moved && done > self.late_from {
+                // What the last cycle's clock was given: the level after the one before it.
+                // (Silent, but the chip's first mix makes its 0 a -0, which a state holds.)
+                self.ppu.cart.late_until(done);
+                self.apu.expansion = self.ppu.cart.expansion();
+            }
+            self.level_moved = false;
             self.late = false;
             self.late_low = false;
             self.late_irq_at = i64::MAX;
@@ -775,7 +790,12 @@ impl Board {
     fn begin_cycle(&mut self, address: u16, reading: bool) -> i64 {
         let t = self.t + self.cycle_ticks;
         self.t = t;
-        if self.route_audio && !self.late {
+        if self.route_audio && (!self.late || self.level_moved) {
+            // (Of a late board only after a write: `late_written`.)
+            if self.level_moved {
+                self.apu_flush();
+                self.level_moved = false;
+            }
             self.apu.expansion = self.ppu.cart.expansion();
         }
         #[cfg(feature = "ablation")]
@@ -1009,6 +1029,7 @@ impl Board {
             || self.apu_dmc_request
             || self.oam_dma_page.is_some()
             || self.strobe.is_some()
+            || self.level_moved
             || self.pad_oe >= 0)
     }
 
@@ -1324,10 +1345,8 @@ impl Board {
         self.late_irq_from(t - self.cycle_ticks);
         self.cart_irq_seen = self.ppu.cart.irq();
         self.ppu_due = self.next_due();
-        if self.route_audio {
-            self.apu_flush();
-            self.apu.expansion = self.ppu.cart.expansion();
-        }
+        // (The level from the next cycle's clock on: so that one is not a plain one.)
+        self.level_moved = self.route_audio;
         if !self.ppu.cart.late_still() {
             self.end_catch_up_at(t - self.cycle_ticks);
         }

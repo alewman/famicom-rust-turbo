@@ -101,6 +101,16 @@ impl Fme7 {
 }
 
 impl Cartridge for Fme7 {
+    // Turbo (step 31): all three volumes 0, none from the envelope. (Most games on this board
+    // have the FME-7 itself, without the sound, and never write there.)
+    fn silent(&self) -> bool {
+        self.sound.registers[8..11]
+            .iter()
+            .all(|volume| volume & 0x1F == 0)
+    }
+    fn late_still(&self) -> bool {
+        self.silent()
+    }
     passive_clocked_board!(b);
     late_clock!(b);
     fn late_irq_in(&self) -> i64 {
