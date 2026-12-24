@@ -186,7 +186,17 @@ pub fn base_ppu_address<T: Mmc3Like + ?Sized>(this: &mut T, address: u16, t: i64
     } else if m.a12 != 0 {
         m.a12 = 0;
         let ticks = m.b.cpu_cycle_ticks;
-        m.a12_ready = (t.div_euclid(ticks) + A12_LOW_FALLS) * ticks;
+        // (t.div_euclid(ticks) + A12_LOW_FALLS) * ticks. (Turbo, step 20: every slot of
+        // every line has a fall, and the ARM11 divides in software, 64 bits dearest. The
+        // last fall's value is whole cycles too, as is power-on's 0, so only the time
+        // since then is divided.)
+        debug_assert!(m.a12_ready % ticks == 0);
+        let since = t - (m.a12_ready - A12_LOW_FALLS * ticks);
+        m.a12_ready = if (0..=u32::MAX as i64).contains(&since) {
+            m.a12_ready + (since as u32 / ticks as u32) as i64 * ticks
+        } else {
+            (t.div_euclid(ticks) + A12_LOW_FALLS) * ticks
+        };
     }
 }
 
