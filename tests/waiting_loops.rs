@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Turbo's bulk paths (loops that wait, plain cycles, $2007 writes with nothing drawn)
-//! against the same program one instruction at a time, which takes none of the loops and
-//! may stop anywhere: the whole state after each frame, byte for byte. The programs are
-//! ours, a few bytes each: loops that read what no game in the case tables waits on.
+//! and boards run late, against the same program one instruction at a time and every cycle
+//! as inherited, which takes none of them: the whole state after each frame, byte for byte.
+//! The programs are ours, a few bytes each: loops that read what no game in the case tables waits on.
 
 use famicom_rust::{state::save_state, System};
 
@@ -18,12 +18,39 @@ fn rom(reset: &[u8], nmi: &[u8], irq: &[u8]) -> Vec<u8> {
     rom
 }
 
+/// An image of `mapper`'s (32 KB, CHR RAM): `main` at $E000, `irq` at $F000, an NMI that
+/// only returns; all in the last 8 KB, which these boards have there from power on.
+fn board(mapper: u8, main: &[u8], irq: &[u8]) -> Vec<u8> {
+    let mut prg = vec![0xEAu8; 0x8000];
+    prg[0x6000..0x6000 + main.len()].copy_from_slice(main);
+    prg[0x7000..0x7000 + irq.len()].copy_from_slice(irq);
+    prg[0x7100] = RTI;
+    prg[0x7FFA..].copy_from_slice(&[0x00, 0xF1, 0x00, 0xE0, 0x00, 0xF0]);
+    let mut rom = vec![b'N', b'E', b'S', 0x1A, 2, 0, mapper << 4, mapper & 0xF0];
+    rom.resize(16, 0);
+    rom.extend(prg);
+    rom
+}
+
+/// `cycles` (not 1) of nothing: NOPs, and LDA $00 for an odd one.
+fn delay(cycles: usize) -> Vec<u8> {
+    let mut p = if cycles & 1 != 0 {
+        vec![0xA5, 0x00]
+    } else {
+        vec![]
+    };
+    p.resize(p.len() + (cycles - 3 * (cycles & 1)) / 2, 0xEA);
+    p
+}
+
 fn same_frame_by_frame(name: &str, rom: &[u8], frames: u32) {
     let new = || {
-        let machine = System::machine_for(rom).unwrap();
+        let mut machine = System::machine_for(rom).unwrap();
+        machine.famicom_audio_through_cart = true;
         System::from_rom(rom, machine, None).unwrap()
     };
     let (mut bulk, mut single) = (new(), new());
+    single.cpu.bus.every_cycle = true;
     for frame in 1..=frames {
         bulk.run_frames(1);
         while single.cpu.bus.ppu.frame < bulk.cpu.bus.ppu.frame {
@@ -204,4 +231,119 @@ fn a_loop_beside_the_frame_irq() {
     ]);
     let irq = [0x48, 0xE6, 0x30, 0xAD, 0x15, 0x40, 0x68, RTI];
     same_frame_by_frame("the frame IRQ", &rom(&main, &[RTI], &irq), 12);
+}
+
+#[rustfmt::skip] // bytes by instruction
+#[test]
+fn a_status_loop_left_by_the_frame_irq() {
+    // Nothing drawn; loop: 10 x LDA ($60,X); BIT $2002; JMP loop. The IRQ: JMP to itself. The
+    // latch's upper bits were last driven by the last read before it, wherever that falls.
+    for wait in 1..=16 {
+        let mut main = after_start(&[
+            0xA9, 0x40, 0x8D, 0x17, 0x40, 0xA0, 0x04, 0xA2, wait, 0xCA, 0xD0, 0xFD, 0x88, 0xD0, 0xFA,
+            0xA9, 0x00, 0x8D, 0x17, 0x40, 0x58, 0xA2, 0x00,
+        ]);
+        assert_eq!(main.len(), 0x26);
+        main.extend([0xA1, 0x60].repeat(10));
+        main.extend([0x2C, 0x02, 0x20, 0x4C, 0x26, 0x80]);
+        same_frame_by_frame("BIT $2002 and the frame IRQ", &rom(&main, &[RTI], &[0x4C, 0x00, 0x91]), 6);
+    }
+}
+
+#[test]
+fn mmc5_counts_no_write_as_a_read() {
+    // Nothing drawn, $2007 from $0000 up; loop: STX $2007; JMP loop.
+    let main = after_start(&[0x8E, 0x07, 0x20, 0x4C, 0x0F, 0xE0]);
+    same_frame_by_frame("MMC5, STX $2007", &board(5, &main, &[RTI]), 6);
+}
+
+/// The MMC5's ROM in all of $8000-$FFFF; rendering on in vblank, and `cycles` more than some 6,400 later, in the picture, `then`.
+#[rustfmt::skip] // bytes by instruction
+fn in_the_picture(cycles: usize, then: &[u8]) -> Vec<u8> {
+    let mut main = after_start(&[
+        0xA9, 0x80, 0x8D, 0x14, 0x51, 0x8D, 0x15, 0x51, 0x8D, 0x16, 0x51,
+        0xA9, 0x1E, 0x8D, 0x01, 0x20, 0xA0, 0x05, 0xA2, 0x00, 0xCA, 0xD0, 0xFD, 0x88, 0xD0, 0xFA,
+    ]);
+    main.extend(delay(cycles));
+    main.extend(then);
+    let here = 0xE000 + main.len() as u16;
+    main.extend([0x4C, here as u8, (here >> 8) as u8]);
+    main
+}
+
+#[rustfmt::skip] // bytes by instruction
+#[test]
+fn mmc5_leaves_the_frame_when_the_picture_goes_off() {
+    // LDA #0; STA $2001; four times LDA $5204, kept.
+    let then = [
+        0xA9, 0x00, 0x8D, 0x01, 0x20, 0xAD, 0x04, 0x52, 0x85, 0x40, 0xAD, 0x04, 0x52, 0x85, 0x41,
+        0xAD, 0x04, 0x52, 0x85, 0x42, 0xAD, 0x04, 0x52, 0x85, 0x43,
+    ];
+    for cycles in 2..22 {
+        same_frame_by_frame("MMC5, $2001 = 0", &board(5, &in_the_picture(cycles, &then), &[RTI]), 5);
+    }
+}
+
+#[rustfmt::skip] // bytes by instruction
+#[test]
+fn mmc5_leaves_the_frame_when_the_vector_is_read() {
+    // LDA $FFFA; LDA $5204, kept.
+    let then = [0xAD, 0xFA, 0xFF, 0xAD, 0x04, 0x52, 0x85, 0x40];
+    for cycles in 2..22 {
+        same_frame_by_frame("MMC5, LDA $FFFA", &board(5, &in_the_picture(cycles, &then), &[RTI]), 5);
+    }
+}
+
+#[rustfmt::skip] // bytes by instruction
+#[test]
+fn a_sound_chip_that_is_heard() {
+    // The VRC6's first pulse: duty and volume, a period, on; then JMP to itself.
+    let main = after_start(&[
+        0xA9, 0x7F, 0x8D, 0x00, 0x90, 0xA9, 0x53, 0x8D, 0x01, 0x90, 0xA9, 0x80, 0x8D, 0x02, 0x90, 0x4C, 0x1E, 0xE0,
+    ]);
+    same_frame_by_frame("the VRC6 heard", &board(24, &main, &[RTI]), 6);
+}
+
+/// Each frame, with the sprites at $0000: the background at `before`, rendering on, the
+/// MMC3's IRQ at the `latch` + 1st rise of A12 that counts; `cycles` more than some 6,400
+/// later STA $2000; STX $2000 (12 dots apart, `a` and `x`); and as long after that the
+/// background at $1000. The IRQ counts in $30 and turns the emphasis on.
+#[rustfmt::skip] // bytes by instruction
+fn mmc3_there_and_back(before: u8, latch: u8, cycles: usize, a: u8, x: u8) -> Vec<u8> {
+    let mut main = after_start(&[
+        0xA9, 0x40, 0x8D, 0x17, 0x40, 0x58,
+        0x2C, 0x02, 0x20, 0x10, 0xFB, 0xA9, before, 0x8D, 0x00, 0x20, 0xA9, 0x1E, 0x8D, 0x01, 0x20,
+        0xA9, latch, 0x8D, 0x00, 0xC0, 0x8D, 0x01, 0xC0, 0x8D, 0x01, 0xE0,
+    ]);
+    let wait = [0xA0, 0x05, 0xA2, 0x00, 0xCA, 0xD0, 0xFD, 0x88, 0xD0, 0xFA];
+    main.extend(wait);
+    main.extend(delay(cycles));
+    main.extend([0xA9, a, 0xA2, x, 0x8D, 0x00, 0x20, 0x8E, 0x00, 0x20]);
+    main.extend(wait);
+    main.extend([0xA9, 0x10, 0x8D, 0x00, 0x20]);
+    main.extend(wait);
+    main.extend([0x4C, 0x15, 0xE0]);
+    let irq = [0x48, 0x8D, 0x00, 0xE0, 0xA9, 0xFF, 0x8D, 0x01, 0x20, 0xE6, 0x30, 0x68, RTI];
+    board(4, &main, &irq)
+}
+
+// The first whole tile of a line (dots 9-16) is not in the runs of tiles. Its address
+// latches may only be left out when none moves A12: a rise or a fall not told is a rise
+// not counted, and the IRQ a line or more late. Every cycle of a line is tried. (With the
+// IRQ due at the next rise the PPU goes cycle by cycle and that tile is never whole.)
+
+#[test]
+fn mmc3_a_rise_in_the_first_tile() {
+    for cycles in 2..118 {
+        let rom = mmc3_there_and_back(0x00, 60, cycles, 0x10, 0x00);
+        same_frame_by_frame("MMC3, $2000 = $10, 0", &rom, 9);
+    }
+}
+
+#[test]
+fn mmc3_a_fall_in_the_first_tile() {
+    for cycles in 2..118 {
+        let rom = mmc3_there_and_back(0x10, 60, cycles, 0x00, 0x10);
+        same_frame_by_frame("MMC3, $2000 = 0, $10", &rom, 9);
+    }
 }

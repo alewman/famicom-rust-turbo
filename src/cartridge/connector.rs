@@ -183,6 +183,10 @@ pub trait Cartridge: crate::state::Snapshot {
     /// after that cycle's start and not after its end (the PPU runs a dot when the time
     /// before it is still short of the cycle's end: so the dot's own, less a dot, plus one).
     fn ppu_time(&mut self, _t: i64) {}
+    /// The same for a $2007 write below $2000, which reads nothing.
+    fn ppu_time_of_write(&mut self, t: i64) {
+        self.ppu_time(t);
+    }
     /// (Step 29.) Whether the next `fetches` rendering fetches, whole tiles of the
     /// background or whole sprite slots (`sprites`) of a line whose address is `v`, are plain
     /// look-ups: then the view that makes them. The first one's time was told; after them

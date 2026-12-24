@@ -75,6 +75,9 @@ pub struct Board {
     latches_reads: bool,
     counts_m2: bool,
     route_audio: bool,
+    /// (Turbo, for tests.) No run catches up: the PPU, the APU and the cartridge at every
+    /// cycle, as inherited. Not state.
+    pub every_cycle: bool,
     /// Every CPU-bus cycle (not the DMA's), packed by [`pack_cycle`], while Some.
     pub bus_log: Option<Vec<u64>>,
     /// Disk changes as the program asks for them, while Some (`fds_auto.py`'s
@@ -278,6 +281,7 @@ impl Board {
             latches_reads,
             counts_m2,
             route_audio,
+            every_cycle: false,
             bus_log: None,
             auto_disk: None,
             catch_up: false,
@@ -352,7 +356,8 @@ impl Board {
         (self.run_end, self.run_frame) = (end, frame);
         let passive = self.ppu.cart.ppu_passive();
         let deferrable = self.ppu.cart.ppu_deferrable();
-        let alone = self.expansion.is_none()
+        let alone = !self.every_cycle
+            && self.expansion.is_none()
             && self.vs.is_none()
             && self.auto_disk.is_none()
             && self
@@ -1076,7 +1081,10 @@ impl Board {
         let mut last = self.apu_quiet_until.min(self.ppu_due - 1).min(end);
         if polls {
             let hand = 2 * (round + 2 * ct);
-            last = last.min(self.ppu_due.min(end) - hand);
+            // (The APU's window too: a frame or DMC IRQ at its end may leave the loop before
+            // its next read of $2002, and the latch's times are then the last read's.)
+            let event = self.apu_quiet_until.min(self.ppu_due).min(end);
+            last = last.min(event.saturating_sub(hand));
             if last - self.t < round {
                 return 0;
             }

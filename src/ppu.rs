@@ -2469,7 +2469,13 @@ impl Ppu {
     pub fn bus_write(&mut self, address: u16, value: u8) {
         let address = address & 0x3FFF;
         if self.tell_time {
-            self.cart.ppu_time(self.time - self.dot_ticks + 1);
+            // (A nametable's address is looked up with `ciram_a10`, as a read's is.)
+            let t = self.time - self.dot_ticks + 1;
+            if address >= 0x2000 {
+                self.cart.ppu_time(t);
+            } else {
+                self.cart.ppu_time_of_write(t);
+            }
         }
         if address >= 0x2000 {
             if let Some(a10) = self.cart.ciram_a10(address) {

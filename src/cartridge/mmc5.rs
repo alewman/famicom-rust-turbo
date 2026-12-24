@@ -447,6 +447,10 @@ impl Cartridge for Mmc5 {
         self.late_idle(t);
         self.late.last_read = t;
     }
+    // (Only reads end the wait for the frame's end: `ppu_write` counts none.)
+    fn ppu_time_of_write(&mut self, t: i64) {
+        self.late_idle(t);
+    }
     // Turbo (step 29): `read` and `ppu_read` over whole tiles or sprite slots, where they only
     // count: no third matching read is remembered (`matches` under 2: a tile's four fetches
     // go to a nametable, its attributes and twice the patterns, a slot's twice to one
