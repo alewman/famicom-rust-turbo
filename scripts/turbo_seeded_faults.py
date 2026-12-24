@@ -530,7 +530,8 @@ FAULTS = [
         "                v = (v & !0x1F) ^ 0x0400;",
         "caught",
     ),
-    # Steps 19 and 20: a time's dots rounded up, and an A12 fall's cycle.
+    # Steps 19 and 20: a time's dots rounded up; an A12 fall's cycle not moved on (rounded up by
+    # one it escapes every case here: tests of the arithmetic itself are in mmc3.rs).
     (
         "whole-dots-up",
         "src/ppu.rs",
@@ -539,10 +540,10 @@ FAULTS = [
         "caught",
     ),
     (
-        "mmc3-fall-rounded-up",
+        "mmc3-fall-not-moved",
         "src/cartridge/mmc3.rs",
-        "(since as u32 / ticks as u32) as i64 * ticks",
-        "(since as u32).div_ceil(ticks as u32) as i64 * ticks",
+        "        ready + (since as u32 / ticks as u32) as i64 * ticks",
+        "        ready",
         "caught",
     ),
     # Step 21, sprite slots through the view: a slot past the sprites found drawn, the
@@ -657,6 +658,29 @@ FAULTS = [
         "src/ppu.rs",
         "                if there >= 8 {",
         "                if there >= 20 {",
+        "caught",
+    ),
+    # Step 25, a $2007 write's delayed effects made at once: with an event of its own still
+    # pending ($2006's copy), into the palette (the backdrop), and across A12 on a board that watches it.
+    (
+        "write-2007-pending",
+        "src/ppu.rs",
+        "        if !self.events.is_empty()\n            || self.time + (DELAY_2007_INCREMENT",
+        "        if self.time + (DELAY_2007_INCREMENT",
+        "caught",
+    ),
+    (
+        "write-2007-palette",
+        "src/ppu.rs",
+        "            || v >= 0x3F00\n            || next & 0x3FFF >= 0x3F00\n",
+        "",
+        "caught",
+    ),
+    (
+        "write-2007-drawing",
+        "src/ppu.rs",
+        "            || self.time + (DELAY_2007_INCREMENT + 2) * self.dot_ticks >= until\n            || self.rendering_now()\n",
+        "            || self.time + (DELAY_2007_INCREMENT + 2) * self.dot_ticks >= until\n",
         "caught",
     ),
 ]

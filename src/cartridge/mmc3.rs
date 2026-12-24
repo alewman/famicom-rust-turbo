@@ -190,13 +190,44 @@ pub fn base_ppu_address<T: Mmc3Like + ?Sized>(this: &mut T, address: u16, t: i64
         // every line has a fall, and the ARM11 divides in software, 64 bits dearest. The
         // last fall's value is whole cycles too, as is power-on's 0, so only the time
         // since then is divided.)
-        debug_assert!(m.a12_ready % ticks == 0);
-        let since = t - (m.a12_ready - A12_LOW_FALLS * ticks);
-        m.a12_ready = if (0..=u32::MAX as i64).contains(&since) {
-            m.a12_ready + (since as u32 / ticks as u32) as i64 * ticks
-        } else {
-            (t.div_euclid(ticks) + A12_LOW_FALLS) * ticks
-        };
+        m.a12_ready = ready_after_fall(m.a12_ready, t, ticks);
+    }
+}
+
+/// The time from which a rise counts, after a fall at `t` and one before it that gave
+/// `ready`: `(t.div_euclid(ticks) + A12_LOW_FALLS) * ticks`.
+#[inline(always)]
+fn ready_after_fall(ready: i64, t: i64, ticks: i64) -> i64 {
+    debug_assert!(ready % ticks == 0);
+    let since = t - (ready - A12_LOW_FALLS * ticks);
+    if (0..=u32::MAX as i64).contains(&since) {
+        ready + (since as u32 / ticks as u32) as i64 * ticks
+    } else {
+        (t.div_euclid(ticks) + A12_LOW_FALLS) * ticks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_falls_ready_time_is_the_division() {
+        for ticks in [12, 15, 16] {
+            let mut ready = 0;
+            // Falls from close by to further apart than 32 bits hold, and times before
+            // the last one (a state from elsewhere).
+            let mut t = 0i64;
+            for i in 0..20_000i64 {
+                t += match i % 1_000 {
+                    999 => 9_000_000_000,
+                    500 => -40_000,
+                    n => 1 + n * n % 1_777,
+                };
+                ready = ready_after_fall(ready, t, ticks);
+                assert_eq!(ready, (t.div_euclid(ticks) + A12_LOW_FALLS) * ticks, "{t}");
+            }
+        }
     }
 }
 

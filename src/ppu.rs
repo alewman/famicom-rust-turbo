@@ -2891,6 +2891,36 @@ impl Ppu {
         }
     }
 
+    /// (Turbo, step 25.) A write to $2007 with nothing drawn, its two delayed effects (the
+    /// byte written 3 dots on, `v` stepped 4 dots on) made now; false, and nothing done,
+    /// unless nobody can tell. Nothing reaches the PPU in those dots but the second write
+    /// of an INC or the like, which finds what it would have found: a STA is followed by
+    /// two reads for the next instruction, and a DMA reads no register. So it needs that
+    /// nothing else is pending, that rendering is settled and does not start (`until`: the
+    /// next event or the run's end), that neither address is the palette's (the backdrop
+    /// shows it), and for a board that watches A12 that its level stays.
+    pub fn write_2007_settled(&mut self, value: u8, until: i64) -> bool {
+        let v = self.v & 0x3FFF;
+        let next = (self.v + if self.ctrl & 0x04 != 0 { 32 } else { 1 }) & 0x7FFF;
+        if !self.events.is_empty()
+            || self.time + (DELAY_2007_INCREMENT + 2) * self.dot_ticks >= until
+            || self.rendering_now()
+            || self.waking
+            || self.fading != 0
+            || self.dark
+            || self.on != self.target
+            || v >= 0x3F00
+            || next & 0x3FFF >= 0x3F00
+            || (self.watch && self.a12_level != Some(((next >> 12) & 1) as u8))
+        {
+            return false;
+        }
+        self.drive(value, 0xFF);
+        self.bus_write(v, value);
+        self.v = next;
+        true
+    }
+
     fn write_2007(&mut self, v: u16, value: u8) {
         let mut v = v;
         let mut value = value;

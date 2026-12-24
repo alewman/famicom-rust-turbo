@@ -109,6 +109,8 @@ pub struct Board {
     /// (Turbo, step 24.) What $2002 gave last, and how often it gave the same again.
     status_seen: u8,
     pub(crate) status_polls: u32,
+    /// (Turbo, step 25.) `begin_catch_up`'s `end`.
+    run_end: i64,
     /// (Turbo.) The PPU's NMI output and frame count as of the last time this
     /// side ran or touched the PPU (`ppu_seen`); they change only then, and the
     /// CPU side reads these, never the PPU's own (docs/multicore-design.md).
@@ -273,6 +275,7 @@ impl Board {
             marks: 0,
             status_seen: 0x80,
             status_polls: 0,
+            run_end: i64::MIN,
             ppu_nmi: false,
             ppu_frame: 0,
             #[cfg(feature = "threads")]
@@ -318,7 +321,11 @@ impl Board {
     /// (the others read the picture or the PPU's time), no expansion device, no
     /// Vs. mainboard and no disk-change observer. Otherwise nothing changes: the
     /// PPU runs to every cycle as inherited.
-    pub fn begin_catch_up(&mut self) {
+    ///
+    /// `end`: a time the run surely goes past by a whole instruction, unless the next PPU
+    /// event ends it; `i64::MIN` when it may stop at any instruction.
+    pub fn begin_catch_up(&mut self, end: i64) {
+        self.run_end = end;
         let passive = self.ppu.cart.ppu_passive();
         self.catch_up = (passive || self.ppu.cart.ppu_deferrable())
             && self.expansion.is_none()
@@ -1140,7 +1147,13 @@ impl Board {
             let access = t + self.ppu_access - self.ppu.write_lead(register);
             self.ppu.run_to(access);
             let phase = self.ppu.time - access;
-            self.ppu.write_register(register, value, Some(early), phase);
+            if register != 7
+                || !self
+                    .ppu
+                    .write_2007_settled(value, self.ppu_due.min(self.run_end))
+            {
+                self.ppu.write_register(register, value, Some(early), phase);
+            }
         }
         // Turbo: caught up before a register write or a write the cartridge may
         // take as a bank or mirroring change (a passive board's are at
