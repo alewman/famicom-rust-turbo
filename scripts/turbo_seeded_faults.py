@@ -219,15 +219,15 @@ FAULTS = [
     (
         "apu-skip-past-triangle",
         "src/apu.rs",
-        "        free = free.min(self.triangle.timer as i64);",
-        "        free = free.min(self.triangle.timer as i64 + 1);",
+        "        let mut tri_at = self.triangle.timer as u32 + 1;",
+        "        let mut tri_at = self.triangle.timer as u32 + 2;",
         "caught",
     ),
     (
         "apu-skip-parity",
         "src/apu.rs",
-        "        if m & 1 != 0 {\n            self.put = !self.put;\n        }",
-        "        if m & 1 == 2 {\n            self.put = !self.put;\n        }",
+        "        if n & 1 != 0 {\n            self.put = !self.put;\n        }",
+        "        if n & 1 == 2 {\n            self.put = !self.put;\n        }",
         "caught",
     ),
     (
@@ -340,6 +340,15 @@ FAULTS = [
         "        self.marks = self.marks.wrapping_add(1);\n        let t = self.begin_cycle(address, false);",
         "        let t = self.begin_cycle(address, false);",
         "caught",
+        "tests",
+    ),
+    (
+        "loop-plain-write-unmarked",
+        "src/board.rs",
+        "            self.marks = self.marks.wrapping_add(1);\n            self.t = t;\n            self.apu_pending += 1;",
+        "            self.t = t;\n            self.apu_pending += 1;",
+        "caught",
+        "tests",
     ),
     (
         "loop-past-due",

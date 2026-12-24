@@ -178,6 +178,22 @@ fn writes_to_vram_across_frames() {
     }
 }
 
+#[test]
+fn a_loop_that_writes_a_register_the_same_each_round() {
+    // Nothing drawn; loop: STX $2007; JMP loop. No register of the CPU's ever changes: only
+    // the write itself tells such a round from one that waits.
+    for nops in 0..3 {
+        let mut rest = vec![0x8E, 0x07, 0x20];
+        rest.extend(vec![0xEA; nops]);
+        rest.extend([0x4C, 0x0F, 0x80]);
+        same_frame_by_frame(
+            "STX $2007 alone",
+            &rom(&after_start(&rest), &[RTI], &[RTI]),
+            20,
+        );
+    }
+}
+
 #[rustfmt::skip] // bytes by instruction
 #[test]
 fn a_loop_beside_the_frame_irq() {
