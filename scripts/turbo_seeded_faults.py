@@ -816,6 +816,14 @@ def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
                           capture_output=True, **kwargs)
 
 
+def limit_cpu() -> None:
+    """A fault may loop for ever (two threads that no longer wait for each other): each
+    case has five minutes of CPU time, where a sound one takes seconds. Then it is killed,
+    and so differs. (Inherited by the traces famicom-lockstep starts; not on Windows.)"""
+    import resource
+    resource.setrlimit(resource.RLIMIT_CPU, (300, 300))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--jobs", default=os.environ.get("JOBS", "4"))
@@ -876,7 +884,8 @@ def main() -> int:
             return 2
         gate = run([str(lockstep), "--cases", args.cases, "--oracle", str(oracle),
                     "--trace", str(target / f"release/famicom-trace{EXE}"),
-                    "--observable", "--jobs", str(args.jobs)], env=env)
+                    "--observable", "--jobs", str(args.jobs)], env=env,
+                   preexec_fn=limit_cpu if os.name == "posix" else None)
         # Counted by case name (a faulted run's crash prints unindented lines too):
         # a case is identical when its own line says so.
         identical = {l.split(": ")[0] for l in gate.stdout.splitlines()
