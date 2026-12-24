@@ -80,6 +80,9 @@ impl Cartridge for Mmc2 {
     fn ppu_deferrable(&self) -> bool {
         true
     }
+    fn latch_view(&self) -> Option<super::banked::ChrView> {
+        Some(self.b.chr_view())
+    }
     fn irq_quiet_until(&self, _now: i64) -> i64 {
         i64::MAX
     }

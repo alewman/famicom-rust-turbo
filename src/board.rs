@@ -361,6 +361,7 @@ impl Board {
         self.catch_up = alone && (passive || deferrable || self.late);
         self.late_low = self.late && self.ppu.cart.late_low();
         self.ppu.tell_time = self.late_low;
+        self.ppu.latching = deferrable && self.catch_up && self.ppu.cart.latch_view().is_some();
         self.late_irq_from(self.t);
         if self.late && self.route_audio {
             self.apu.expansion = self.ppu.cart.expansion();
@@ -630,6 +631,7 @@ impl Board {
         self.ppu.run_to(t);
         self.ppu_seen();
         self.catch_up = false;
+        self.ppu.latching = false;
         self.cart_due = false;
         self.ppu_due = i64::MIN;
         self.prg_end = 0;

@@ -777,6 +777,29 @@ FAULTS = [
         "        let told = self.late && self.late_low;",
         "caught",
     ),
+    # Step 32, the MMC2's view past a latching tile, the latch not told of it, and the background
+    # at $1000 with A12 never seen to rise.
+    (
+        "latch-view-kept",
+        "src/ppu.rs",
+        "            if self.latching && (nt == 0xFD || nt == 0xFE) {",
+        "            if false {",
+        "caught",
+    ),
+    (
+        "latch-view-untold",
+        "src/ppu.rs",
+        "        if matches!(address & 0x0FF0, 0x0FD0 | 0x0FE0) {",
+        "        if false {",
+        "caught",
+    ),
+    (
+        "high-tiles-no-rise",
+        "src/ppu.rs",
+        "        if high {\n            self.time = t + 4 * self.dot_ticks;\n            self.ale(0x1000);\n        }\n",
+        "",
+        "caught",
+    ),
 ]
 
 

@@ -117,6 +117,10 @@ pub struct Ppu {
     /// (`Cartridge::ppu_time`): a late board's run. Not state.
     #[serde(skip)]
     pub tell_time: bool,
+    /// (Turbo, step 32.) The cartridge lends a view up to the next latching tile
+    /// (`Cartridge::latch_view`). Not state.
+    #[serde(skip)]
+    pub latching: bool,
     pub prerender_line: i32,
     pub dot_ticks: i64,
     #[serde(with = "serde_big_array::BigArray")]
@@ -215,6 +219,7 @@ impl Ppu {
             chr_view: None,
             a12_level: None,
             tell_time: false,
+            latching: false,
             ciram: [0; 0x800],
             palette: [0; 0x20],
             oam: [0; 0x100],
@@ -819,7 +824,14 @@ impl Ppu {
                     self.return_view(fetches, pattern, self.time);
                     continue;
                 }
-                self.sprite_slot(line, dot);
+                if self.latching && self.octal.is_none() && !self.refill_from_fetch {
+                    self.chr_view = self.cart.latch_view();
+                    self.sprite_slot(line, dot);
+                    self.chr_view = None;
+                    self.latching_fetch(self.sprite_pattern(line, self.fetch_y) | 8, self.time);
+                } else {
+                    self.sprite_slot(line, dot);
+                }
                 dot += 8;
                 continue;
             }
@@ -834,8 +846,16 @@ impl Ppu {
             if dot == 322
                 && last >= 336
                 && self.fetches_through_view()
-                && (!self.watch || (self.a12_level == Some(0) && self.ctrl & 0x10 == 0))
+                && (!self.watch || self.a12_level.is_some())
             {
+                if self.watch {
+                    // (The first tile's nametable latch was at dot 321.)
+                    let (start, high) = (self.time, self.ctrl & 0x10 != 0);
+                    self.time = start + 4 * ticks;
+                    self.ale(if high { 0x1000 } else { 0 });
+                    self.latches_of_a_tile(start + 8 * ticks, high);
+                    self.time = start;
+                }
                 self.first_tiles();
                 dot = 337;
                 continue;
@@ -1126,15 +1146,21 @@ impl Ppu {
         let runs_off = crate::ablation::NO_TILE_PLAIN.load(std::sync::atomic::Ordering::Relaxed);
         #[cfg(not(feature = "ablation"))]
         let runs_off = false;
-        let runs = !skip
-            && !runs_off
-            && (!self.watch || (self.a12_level == Some(0) && self.ctrl & 0x10 == 0))
-            && self.octal.is_none()
-            && !self.refill_from_fetch
+        let plain = !skip && !runs_off && self.octal.is_none() && !self.refill_from_fetch;
+        let runs = plain
+            && (!self.watch || self.a12_level.is_some())
             && self
                 .chr_view
                 .as_ref()
                 .is_some_and(|view| view.ciram_nametables());
+        // (Step 32.) The background's patterns at $1000 on a board that watches A12's level
+        // (MMC3): each tile takes it down with its nametable's latch and up with its
+        // pattern's, 4 dots later. A rise so soon after a fall is not counted, so after the
+        // first tile's only the last fall matters, for when the next may be: those of the
+        // first and of the last tile are made.
+        let high = self.watch && self.ctrl & 0x10 != 0;
+        // A board on which A12 is up from before a run with patterns at $0000 has it down
+        // from the first latch on.
         // (Step 29.) A late board may lend a view for them; asked again at each tile until
         // it does.
         let lends = self.tell_time && !skip && self.octal.is_none() && !self.refill_from_fetch;
@@ -1144,11 +1170,25 @@ impl Ppu {
             let tiles = (dot - 1) & 7 == 0 && dot >= 17 && dot + 7 <= last;
             let fetches = 4 * ((last - dot + 1) >> 3) as i64;
             let lent = tiles && lends && self.borrow_view(false, fetches, at(dot + 1));
-            if tiles && (runs || lent) {
+            let latch = tiles && plain && self.latching;
+            if latch {
+                self.chr_view = self.cart.latch_view();
+            }
+            if tiles && (runs || lent || latch) {
+                if self.watch {
+                    self.latches_of_a_tile(at(dot), high);
+                }
                 let (next, ends) = self.tiles_run(base, dot, last, &table, grey, emphasis);
+                if self.watch && next - dot > 8 {
+                    self.latches_of_a_tile(at(next - 8), high);
+                }
                 if lent {
                     // (`v` has moved along the row; the row of the pattern is the same.)
                     self.return_view(fetches, self.bg_pattern(self.v) | 8, at(next - 1));
+                }
+                if latch {
+                    self.chr_view = None;
+                    self.latching_fetch(self.bg_pattern(self.v) | 8, at(next - 1));
                 }
                 let x = (next - 3) as usize;
                 before = ((base + x - 1) as i64, ends.0, at(next - 2));
@@ -1276,6 +1316,30 @@ impl Ppu {
         (self.last_pixel, self.last_value, self.last_pixel_time) = newest;
     }
 
+    /// (Turbo, step 32.) A tile's address latches at their times, `t` the first one's, for a
+    /// board that looks at A12's level only: down with the nametable's, and up with the
+    /// pattern's if `high`.
+    #[inline(always)]
+    fn latches_of_a_tile(&mut self, t: i64, high: bool) {
+        let now = self.time;
+        self.time = t;
+        self.ale(0x2000);
+        if high {
+            self.time = t + 4 * self.dot_ticks;
+            self.ale(0x1000);
+        }
+        self.time = now;
+    }
+
+    /// (Turbo, step 32.) `address` was fetched through a `latch_view`, at `t`: if it is a
+    /// latching tile's upper plane, the board is told.
+    #[inline(always)]
+    fn latching_fetch(&mut self, address: u16, t: i64) {
+        if matches!(address & 0x0FF0, 0x0FD0 | 0x0FE0) {
+            self.cart.ppu_read(address, t);
+        }
+    }
+
     /// (Turbo, step 29.) A late board's view (`Cartridge::late_view`) in `chr_view` for the
     /// next `fetches`, the first at `t`; false, and only the time told, if it lends none.
     /// `return_view` ends it.
@@ -1294,7 +1358,8 @@ impl Ppu {
     }
 
     /// (Turbo, step 18.) The whole tiles from `dot` (a reload, 17 or later) to `last` in
-    /// `pixel_span`, each as its tile arm does it with `tile_plain` or `tile_pixels` and
+    /// `pixel_span`, or (`latching`) to the first one whose fetches may switch the banks, that one
+    /// too, each as its tile arm does it with `tile_plain` or `tile_pixels` and
     /// the fetches through the view (`runs` there tested what that needs), with the
     /// latches, the shifters and `v` in locals between tiles. Returns the dot after them
     /// and the last two pixels' palette values; the caller steps `v` down a line at 256.
@@ -1414,6 +1479,9 @@ impl Ppu {
                 v += 1;
             }
             dot += 8;
+            if self.latching && (nt == 0xFD || nt == 0xFE) {
+                break;
+            }
         }
         self.v = v;
         (self.nt_latch, self.at_byte) = (nt, at_byte);

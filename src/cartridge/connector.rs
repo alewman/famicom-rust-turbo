@@ -193,6 +193,12 @@ pub trait Cartridge: crate::state::Snapshot {
     }
     /// Those fetches were made, the last one of `address`, at `t` (as `ppu_time` has it).
     fn late_fetched(&mut self, _fetches: i64, _address: u16, _t: i64) {}
+    /// (Step 32.) A view good until a fetch of tile $FD's or $FE's upper pattern plane, which
+    /// may switch the banks (`ppu_read`): the MMC2 and MMC4. The PPU makes that fetch's call
+    /// after it, and asks for the view again.
+    fn latch_view(&self) -> Option<crate::cartridge::banked::ChrView> {
+        None
+    }
     /// All of PRG ROM, for a board whose windows may hold something else at power-on.
     fn prg_rom_all(&self) -> Option<&[u8]> {
         None
