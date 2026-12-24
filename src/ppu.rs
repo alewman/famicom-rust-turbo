@@ -864,8 +864,35 @@ impl Ppu {
             (self.last_pixel, self.last_value, self.last_pixel_time),
             (self.last_pixel, self.last_value, self.last_pixel_time),
         );
+        // (Turbo, step 18.) Whether `tiles_run` may take whole tiles: the test the arm
+        // with the view makes below, for the whole span (nothing in it changes these).
+        #[cfg(feature = "ablation")]
+        let runs_off = crate::ablation::NO_TILE_PLAIN.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(feature = "ablation"))]
+        let runs_off = false;
+        let runs = !skip
+            && !runs_off
+            && (!self.watch || (self.a12_level == Some(0) && self.ctrl & 0x10 == 0))
+            && self.octal.is_none()
+            && !self.refill_from_fetch
+            && self
+                .chr_view
+                .as_ref()
+                .is_some_and(|view| view.ciram_nametables());
         let mut dot = first;
         while dot <= last {
+            // Whole tiles, the first right of the left column: as many as there are.
+            if runs && (dot - 1) & 7 == 0 && dot >= 17 && dot + 7 <= last {
+                let (next, ends) = self.tiles_run(base, dot, last, &table, grey, emphasis);
+                let x = (next - 3) as usize;
+                before = ((base + x - 1) as i64, ends.0, at(next - 2));
+                newest = ((base + x) as i64, ends.1, at(next - 1));
+                dot = next;
+                if dot > WIDTH as i32 {
+                    self.increment_y();
+                }
+                continue;
+            }
             // A whole tile: its first dot is a reload (phase 0, dot 9 on).
             if (dot - 1) & 7 == 0 && dot >= 9 && dot + 7 <= last && !skip {
                 let x0 = (dot - 2) as usize;
@@ -981,6 +1008,150 @@ impl Ppu {
         self.dot = last;
         (self.prev_pixel, self.prev_value, self.prev_pixel_time) = before;
         (self.last_pixel, self.last_value, self.last_pixel_time) = newest;
+    }
+
+    /// (Turbo, step 18.) The whole tiles from `dot` (a reload, 17 or later) to `last` in
+    /// `pixel_span`, each as its tile arm does it with `tile_plain` or `tile_pixels` and
+    /// the fetches through the view (`runs` there tested what that needs), with the
+    /// latches, the shifters and `v` in locals between tiles. Returns the dot after them
+    /// and the last two pixels' palette values; the caller steps `v` down a line at 256.
+    ///
+    /// The shifters as tiles: `tile_pixels` shows that the 8 pixels are bits 16 - x to
+    /// 9 - x of W = ((S << 1) & 0x1FF00) | L, L the latched byte and S what the tile
+    /// before left, S = ((S' << 1) & 0xFF00 | L') << 7 with 1s or its attribute shifted
+    /// in below. So W is one bit of the tile before the last, then L' whole, then L:
+    /// with each tile's planes spread to one nibble a pixel (`SPREAD`, pixel 0 lowest),
+    /// the pixels are 8 nibbles out of three words in a row, from the last one of the
+    /// oldest (x = 0) or from nibble x - 1 of the middle one.
+    #[inline(never)]
+    fn tiles_run(
+        &mut self,
+        base: usize,
+        dot: i32,
+        last: i32,
+        table: &[u8; 16],
+        grey: u16,
+        emphasis: u16,
+    ) -> (i32, (u8, u8)) {
+        /// An attribute's two bits in each nibble's upper half; and as the two planes'
+        /// bytes, above the pattern's two.
+        const NIBBLES: [u32; 4] = [0, 0x4444_4444, 0x8888_8888, 0xCCCC_CCCC];
+        const PLANES: [u32; 4] = [0, 0x00FF_0000, 0xFF00_0000, 0xFFFF_0000];
+        let Some(view) = self.chr_view else {
+            unreachable!("pixel_span tested it");
+        };
+        let mut shown = [0u16; 16];
+        for (out, &value) in shown.iter_mut().zip(table) {
+            *out = (value as u16 & grey) | emphasis;
+        }
+        let background = self.mux & 0x08 != 0;
+        let sprites = self.mux & 0x10 != 0;
+        let ciram_page = |v: u16| {
+            (view.ciram_a10(0x2000 | (v & 0x0FFF)).unwrap_or(0) as usize) << 10
+        };
+        let mut v = self.v;
+        let mut page = ciram_page(v);
+        let patterns = (((self.ctrl & 0x10) as u16) << 8) | (v >> 12);
+        // The tile before (`middle`) and one pixel of the one before that (`oldest`).
+        let s = [self.bg_lo, self.bg_hi, self.at_lo, self.at_hi];
+        let (mut oldest, mut middle, mut bytes) = (0u32, 0u32, 0u32);
+        for (plane, &s) in s.iter().enumerate() {
+            let byte = (s >> 7) & 0xFF;
+            oldest |= ((s >> 15) as u32) << (28 + plane);
+            middle |= SPREAD[byte as usize] << plane;
+            bytes |= (byte as u32) << (8 * plane);
+        }
+        let mut bytes_before = bytes;
+        let (mut nt, mut at_byte) = (self.nt_latch, self.at_byte);
+        let (mut lo, mut hi, mut at) = (self.lo_latch, self.hi_latch, self.at_latch & 3);
+        let fine = self.x as u32;
+        let mut dot = dot;
+        let mut ends = (0u8, 0u8);
+        while dot + 7 <= last {
+            let newest =
+                SPREAD[lo as usize] | (SPREAD[hi as usize] << 1) | NIBBLES[at as usize];
+            let n = if !background {
+                0
+            } else if fine == 0 {
+                (oldest >> 28) | (middle << 4)
+            } else {
+                let from = 4 * (fine - 1);
+                (middle >> from) | ((newest << 4) << (28 - from))
+            };
+            let x0 = (dot - 2) as usize;
+            let line: [u8; 8] = self.sprite_line[x0..x0 + 8].try_into().unwrap();
+            let row: &mut [u16; 8] = (&mut self.picture[base + x0..base + x0 + 8])
+                .try_into()
+                .unwrap();
+            if u64::from_ne_bytes(line) == 0 {
+                for (p, out) in row.iter_mut().enumerate() {
+                    *out = shown[((n >> (4 * p)) & 15) as usize];
+                }
+                ends = (
+                    table[((n >> 24) & 15) as usize],
+                    table[(n >> 28) as usize],
+                );
+            } else {
+                // `sprite_mix`, right of the left column and left of pixel 255.
+                let mut values = [0u8; 8];
+                for (p, out) in values.iter_mut().enumerate() {
+                    let mut bg = ((n >> (4 * p)) & 15) as u8;
+                    if bg & 3 == 0 {
+                        bg = 0;
+                    }
+                    let sprite = line[p];
+                    let index = if sprite != 0 && sprites {
+                        if bg != 0 && sprite & IS_SPRITE0 != 0 {
+                            self.status |= SPRITE0;
+                        }
+                        if bg != 0 && sprite & BEHIND != 0 {
+                            bg
+                        } else {
+                            sprite & 0x1F
+                        }
+                    } else {
+                        bg
+                    };
+                    *out = self.palette[index as usize];
+                }
+                for (out, &value) in row.iter_mut().zip(values.iter()) {
+                    *out = (value as u16 & grey) | emphasis;
+                }
+                ends = (values[6], values[7]);
+            }
+            oldest = middle;
+            middle = newest;
+            bytes_before = bytes;
+            bytes = lo as u32 | ((hi as u32) << 8) | PLANES[at as usize];
+            // The next tile's four fetches.
+            nt = self.ciram[(page | (v as usize & 0x3FF)) & 0x7FF];
+            at_byte = self.ciram
+                [(page | 0x3C0 | ((v as usize >> 4) & 0x38) | ((v as usize >> 2) & 7)) & 0x7FF];
+            (lo, hi) = view.pattern_pair(patterns | ((nt as u16) << 4));
+            at = (at_byte >> (((v >> 4) & 4) | (v & 2))) & 3;
+            if v & 0x1F == 31 {
+                v = (v & !0x1F) ^ 0x0400;
+                page = ciram_page(v);
+            } else {
+                v += 1;
+            }
+            dot += 8;
+        }
+        self.v = v;
+        (self.nt_latch, self.at_byte) = (nt, at_byte);
+        (self.lo_latch, self.hi_latch, self.at_latch) = (lo, hi, at);
+        self.bus_data = hi;
+        // S after the last tile, R << 7: R the two tiles' bytes.
+        let shifter = |plane: u32, low: u32| {
+            let r = (((bytes_before >> (8 * plane)) & 0xFF) << 8) | ((bytes >> (8 * plane)) & 0xFF);
+            ((r << 7) | low) as u16
+        };
+        self.bg_lo = shifter(0, 0);
+        self.bg_hi = shifter(1, 0x7F);
+        // (The attribute's bytes are all 0s or all 1s: what its bits shift in.)
+        self.at_lo = shifter(2, (bytes >> 16) & 0x7F);
+        self.at_hi = shifter(3, (bytes >> 24) & 0x7F);
+        (dot, ends)
     }
 
     /// Turbo (step 4): a whole tile's 8 pixels in `pixel_span` (pixels `x0..x0 + 8`,
