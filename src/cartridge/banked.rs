@@ -39,6 +39,9 @@ pub struct ChrView {
     four_screen: bool,
     vram: *const u8,
     vram_len: usize,
+    /// (Step 36.) The two nametables that CIRAM's halves would be, in CHR instead (Sunsoft-4):
+    /// where each begins.
+    pages: Option<[usize; 2]>,
 }
 
 // SAFETY: the bytes are read through the view only while no other thread writes
@@ -56,6 +59,30 @@ impl ChrView {
         }
     }
 
+    /// The same with the nametables in CHR, 1 KiB each from these offsets.
+    pub fn with_pages(self, pages: [usize; 2]) -> ChrView {
+        ChrView {
+            pages: Some(pages),
+            ..self
+        }
+    }
+
+    /// A nametable's or attribute's byte: `page` 0 or $400 (A10 as the mirroring makes it),
+    /// `offset` under $400; in CIRAM or in CHR. Not for a four-screen board.
+    #[inline(always)]
+    pub fn nametable(&self, ciram: &[u8; 0x800], page: usize, offset: usize) -> u8 {
+        debug_assert!(!self.four_screen && offset < 0x400);
+        match self.pages {
+            None => ciram[(page | offset) & 0x7FF],
+            Some(pages) => {
+                let i = pages[(page >> 10) & 1] + offset;
+                assert!(i < self.chr_len);
+                // SAFETY: in bounds (just checked); see the type's note.
+                unsafe { *self.chr.add(i) }
+            }
+        }
+    }
+
     /// `base_ciram_a10`.
     #[inline(always)]
     pub fn ciram_a10(&self, address: u16) -> Option<u8> {
@@ -70,9 +97,10 @@ impl ChrView {
         })
     }
 
-    /// Whether the nametables are CIRAM (`ciram_a10` is Some for every address).
+    /// Whether the nametables are two pages by A10 (`ciram_a10` is Some for every address, and
+    /// `nametable` has the bytes).
     #[inline(always)]
-    pub fn ciram_nametables(&self) -> bool {
+    pub fn two_nametables(&self) -> bool {
         !self.four_screen
     }
 
@@ -242,6 +270,7 @@ impl Banked {
             four_screen: self.four_screen,
             vram: self.vram.as_ptr(),
             vram_len: self.vram.len(),
+            pages: None,
         }
     }
 

@@ -981,7 +981,7 @@ impl Ppu {
             && self
                 .chr_view
                 .as_ref()
-                .is_some_and(|view| view.ciram_nametables())
+                .is_some_and(|view| view.two_nametables())
     }
 
     /// (Turbo, step 21.) Whether `slot_fetches` may do a sprite slot: and nobody watches
@@ -1009,7 +1009,7 @@ impl Ppu {
         self.fetch_tile = self.oam2[(index + advance) & 31];
         let garbage = (0x2000 | (v & 0x0F00)) | (self.garbage & 0xFF);
         let a10 = view.ciram_a10(garbage).unwrap_or(0) as usize;
-        self.nt_latch = self.ciram[((a10 << 10) | (garbage as usize & 0x3FF)) & 0x7FF];
+        self.nt_latch = view.nametable(&self.ciram, a10 << 10, garbage as usize & 0x3FF);
         let attr = self.oam2[(index + 2 * advance) & 31];
         self.fetch_attr = attr;
         self.oam2_fetch = index + 3 * advance;
@@ -1060,9 +1060,10 @@ impl Ppu {
             }
             let v = self.v;
             let page = (view.ciram_a10(0x2000 | (v & 0x0FFF)).unwrap_or(0) as usize) << 10;
-            self.nt_latch = self.ciram[(page | (v as usize & 0x3FF)) & 0x7FF];
-            self.at_byte =
-                self.ciram[(page | (Self::attribute_address(v) as usize & 0x3FF)) & 0x7FF];
+            let ciram = &self.ciram;
+            self.nt_latch = view.nametable(ciram, page, v as usize & 0x3FF);
+            let attribute = Self::attribute_address(v) as usize & 0x3FF;
+            self.at_byte = view.nametable(ciram, page, attribute);
             (self.lo_latch, self.hi_latch) = view.pattern_pair(self.bg_pattern(v));
             self.at_latch = (self.at_byte >> (((v >> 4) & 4) | (v & 2))) & 3;
             self.v = if v & 0x1F == 31 {
@@ -1152,7 +1153,7 @@ impl Ppu {
             && self
                 .chr_view
                 .as_ref()
-                .is_some_and(|view| view.ciram_nametables());
+                .is_some_and(|view| view.two_nametables());
         // (Step 32.) The background's patterns at $1000 on a board that watches A12's level
         // (MMC3): each tile takes it down with its nametable's latch and up with its
         // pattern's, 4 dots later. A rise so soon after a fall is not counted, so after the
@@ -1233,18 +1234,19 @@ impl Ppu {
                     // are at $0000: the four latches all have A12 low, so none
                     // would do anything.)
                     Some(view)
-                        if view.ciram_nametables()
+                        if view.two_nametables()
                             && (!self.watch
                                 || (self.a12_level == Some(0) && self.ctrl & 0x10 == 0))
                             && self.octal.is_none()
                             && !self.refill_from_fetch =>
                     {
-                        let ciram = |address: u16| {
+                        let ciram = &self.ciram;
+                        let byte = |address: u16| {
                             let a10 = view.ciram_a10(address).unwrap_or(0) as usize;
-                            (a10 << 10) | (address as usize & 0x3FF)
+                            view.nametable(ciram, a10 << 10, address as usize & 0x3FF)
                         };
-                        self.nt_latch = self.ciram[ciram(0x2000 | (v & 0x0FFF))];
-                        self.at_byte = self.ciram[ciram(Self::attribute_address(v))];
+                        self.nt_latch = byte(0x2000 | (v & 0x0FFF));
+                        self.at_byte = byte(Self::attribute_address(v));
                         (self.lo_latch, self.hi_latch) = view.pattern_pair(self.bg_pattern(v));
                         self.bus_data = self.hi_latch;
                     }
@@ -1467,9 +1469,10 @@ impl Ppu {
             bytes_before = bytes;
             bytes = lo as u32 | ((hi as u32) << 8) | PLANES[at as usize];
             // The next tile's four fetches.
-            nt = self.ciram[(page | (v as usize & 0x3FF)) & 0x7FF];
-            at_byte = self.ciram
-                [(page | 0x3C0 | ((v as usize >> 4) & 0x38) | ((v as usize >> 2) & 7)) & 0x7FF];
+            let ciram = &self.ciram;
+            nt = view.nametable(ciram, page, v as usize & 0x3FF);
+            let attribute = 0x3C0 | ((v as usize >> 4) & 0x38) | ((v as usize >> 2) & 7);
+            at_byte = view.nametable(ciram, page, attribute);
             (lo, hi) = view.pattern_pair(patterns | ((nt as u16) << 4));
             at = (at_byte >> (((v >> 4) & 4) | (v & 2))) & 3;
             if v & 0x1F == 31 {
@@ -2363,7 +2366,9 @@ impl Ppu {
         if let Some(view) = &self.chr_view {
             let value = match address >= 0x2000 {
                 true => match view.ciram_a10(address) {
-                    Some(a10) => self.ciram[((a10 as usize) << 10) | (address as usize & 0x3FF)],
+                    Some(a10) => {
+                        view.nametable(&self.ciram, (a10 as usize) << 10, address as usize & 0x3FF)
+                    }
                     None => view.ppu_read(address).unwrap_or((address & 0xFF) as u8),
                 },
                 false => view.ppu_read(address).unwrap_or((address & 0xFF) as u8),

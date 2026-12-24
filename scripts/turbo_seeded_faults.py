@@ -945,6 +945,24 @@ FAULTS = [
         "caught",
         "tests",
     ),
+    # Step 36, nametables in CHR through the view: the two pages the other way round, and CIRAM
+    # read in their place.
+    (
+        "chr-pages-swapped",
+        "src/cartridge/banked.rs",
+        "let i = pages[(page >> 10) & 1] + offset;",
+        "let i = pages[!(page >> 10) & 1] + offset;",
+        "caught",
+        "tests",
+    ),
+    (
+        "chr-pages-from-ciram",
+        "src/cartridge/sunsoft.rs",
+        "        if !self.rom_nametables {\n            return Some(view);",
+        "        if true {\n            return Some(view);",
+        "caught",
+        "tests",
+    ),
 ]
 
 

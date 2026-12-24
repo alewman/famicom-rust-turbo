@@ -440,6 +440,33 @@ fn the_mmc5_on_and_off() {
 
 #[rustfmt::skip] // bytes by instruction
 #[test]
+fn sunsoft_4_with_its_nametables_in_chr() {
+    // $0000 to $27FF full of X ^ Y; then CHR banks of 2 KB, two nametable banks of 1 KB, and
+    // each mirroring, the nametables in CHR and (without bit 4) in CIRAM.
+    for mode in [0x10, 0x11, 0x12, 0x13, 0x00] {
+        for (control, x, y) in [(0x00, 0, 0), (0x10, 131, 100), (0x22, 5, 60)] {
+            let mut main = after_start(&pokes(&[
+                (0x8000, 0), (0x9000, 1), (0xA000, 2), (0xB000, 3), (0x2006, 0x00), (0x2006, 0x00),
+            ]));
+            main.extend([
+                0xA0, 0x28, 0xA2, 0x00, 0x84, 0x10,
+                0x8A, 0x45, 0x10, 0x8D, 0x07, 0x20, 0xE8, 0xD0, 0xF7, 0x88, 0xD0, 0xF2,
+            ]);
+            main.extend(pokes(&[(0x2006, 0x3F), (0x2006, 0x00)]));
+            main.extend([0xA2, 0x1F, 0x8A, 0x8D, 0x07, 0x20, 0xCA, 0x10, 0xF9]);
+            main.extend(pokes(&[
+                (0xC000, 0x03), (0xD000, 0x06), (0xE000, mode), (0xA000, 0),
+                (0x2006, 0x00), (0x2006, 0x00), (0x2000, control), (0x2005, x), (0x2005, y), (0x2001, 0x1E),
+            ]));
+            let here = 0xE000 + main.len() as u16;
+            main.extend([0x4C, here as u8, (here >> 8) as u8]);
+            same_frame_by_frame(&format!("Sunsoft-4, $E000 = {mode:02X}"), &board(68, &main, &[RTI]), 13);
+        }
+    }
+}
+
+#[rustfmt::skip] // bytes by instruction
+#[test]
 fn mmc5_with_every_kind_of_nametable() {
     // Patterns, both CIRAM pages, the extended RAM and the fill all full of different
     // bytes; then a layout of $5105 and a scroll that comes past all four quarters.

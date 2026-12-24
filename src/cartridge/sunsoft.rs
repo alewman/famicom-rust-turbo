@@ -442,8 +442,8 @@ impl Cartridge for Sunsoft4 {
     banked_field!(b);
 
     // Turbo (step 30): banks, mirroring and the nametables' source change at $8000-$FFFF;
-    // the PPU side is look-ups, its own where the nametables are in CHR ROM (so no view
-    // then). The two-cassette board's ROM may not answer (`cpu_read`): not from a copy.
+    // the PPU side is look-ups, its own where the nametables are in CHR ROM (the view
+    // has them too). The two-cassette board's ROM may not answer (`cpu_read`): not from a copy.
     fn ram_writes_pass(&self) -> bool {
         true
     }
@@ -456,7 +456,14 @@ impl Cartridge for Sunsoft4 {
             .then(|| (&self.b.prg[..], self.b.prg_offsets))
     }
     fn chr_view(&self) -> Option<super::banked::ChrView> {
-        (!self.rom_nametables).then(|| self.b.chr_view())
+        let view = self.b.chr_view();
+        if !self.rom_nametables {
+            return Some(view);
+        }
+        // (Step 36.) As `ppu_read` finds them.
+        let len = self.b.chr.len();
+        (len != 0 && len & 0x3FF == 0)
+            .then(|| view.with_pages(self.nametable_banks.map(|bank| (bank * 0x400) % len)))
     }
 
     fn counts_m2(&self) -> bool {
