@@ -1005,6 +1005,7 @@ impl Board {
         };
         let mut n = 0i64;
         loop {
+            #[allow(unused_mut)] // (threads)
             let mut more = (last - self.t).div_euclid(round);
             if more <= 0 {
                 break;

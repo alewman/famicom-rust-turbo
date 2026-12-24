@@ -632,10 +632,16 @@ impl Noise {
             return false;
         }
         self.timer = self.period;
+        self.shift = self.shifted();
+        self.length.value > 0
+    }
+
+    /// The shift register after its next shift.
+    #[inline(always)]
+    fn shifted(&self) -> u16 {
         let shift = self.shift;
         let feedback = (shift ^ (shift >> self.mode_bit)) & 1;
-        self.shift = (shift >> 1) | (feedback << 14);
-        self.length.value > 0
+        (shift >> 1) | (feedback << 14)
     }
 
     pub fn update_output(&mut self) {
@@ -815,6 +821,62 @@ pub struct Apu {
     /// changed, so a save state does not see it (and one loaded starts empty).
     #[serde(skip)]
     filtered: Vec<f64>,
+    /// (Turbo, step 22.) A cache.
+    #[serde(skip)]
+    mixer: Mixer,
+}
+
+/// (Turbo, step 22.) blargg's formula for the pulses' part of the level, by the sum of
+/// their outputs (0 to 30): worked out by the compiler, in the same IEEE arithmetic.
+const PULSES: [f64; 32] = {
+    let mut table = [0.0; 32];
+    let mut pulses = 1;
+    while pulses < 32 {
+        table[pulses] = 95.88 / (8128.0 / pulses as f64 + 100.0);
+        pulses += 1;
+    }
+    table
+};
+
+/// (Turbo, step 22.) The other three channels' part of the level as last worked out for
+/// each triangle and noise output (0 to 15), and the DMC output it was worked out for:
+/// the ARM11's three double divisions are only made for a level not met before.
+struct Mixer {
+    levels: Box<[f64; 256]>,
+    /// (The DMC's output is 0 to 127.)
+    dmc: Box<[u8; 256]>,
+}
+
+impl Default for Mixer {
+    fn default() -> Mixer {
+        Mixer {
+            levels: Box::new([0.0; 256]),
+            dmc: Box::new([u8::MAX; 256]),
+        }
+    }
+}
+
+impl Mixer {
+    #[inline(always)]
+    fn tnd(&mut self, triangle: u8, noise: u8, dmc: u8) -> f64 {
+        let at = ((noise as usize & 15) << 4) | (triangle as usize & 15);
+        if self.dmc[at] != dmc {
+            self.dmc[at] = dmc;
+            self.levels[at] = Self::tnd_level(triangle, noise, dmc);
+        }
+        self.levels[at]
+    }
+
+    #[inline(never)]
+    fn tnd_level(triangle: u8, noise: u8, dmc: u8) -> f64 {
+        let tnd =
+            triangle as f64 / 8227.0 + noise as f64 / 12241.0 + dmc as f64 / 22638.0;
+        if tnd != 0.0 {
+            159.79 / (1.0 / tnd + 100.0)
+        } else {
+            0.0
+        }
+    }
 }
 
 impl Apu {
@@ -870,6 +932,7 @@ impl Apu {
             history: vec![0.0; TAPS - 1],
             quiet: (false, 0, 0),
             filtered: Vec::new(),
+            mixer: Mixer::default(),
         };
         apu.set_sample_rate(sample_rate);
         apu
@@ -1064,6 +1127,193 @@ impl Apu {
     /// abort). The timers, the mix and the running sum are `clock`'s, in order.
     pub fn run_quiet(&mut self, n: u32) {
         debug_assert!(n <= self.quiet_clocks());
+        #[cfg(feature = "ablation")]
+        let events_off = crate::ablation::NO_APU_SKIP.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(feature = "ablation"))]
+        let events_off = false;
+        // (More than one sample a clock, or none at all: no host asks for it.)
+        if events_off || !(1..self.cpu_hz).contains(&self.box_rate) || self.cpu_hz > 1 << 24 {
+            self.run_quiet_clocks(n);
+        } else {
+            self.run_quiet_events(n);
+        }
+    }
+
+    /// (Turbo, step 22.) `run_quiet_clocks` from one event to the next: a timer firing or
+    /// a sample falling due. A quiet stretch changes nothing but the timers and what they
+    /// move, so when each fires is known from the start: a timer at t fires on clock
+    /// t + 1 (the triangle's) or on the t + 1st of the clocks the slow channels have
+    /// (every other one: clock 1, 3, .. if `put` is true now, else 2, 4, ..), and then
+    /// every period + 1 of them. A channel that cannot be heard all through (its length
+    /// or period, or its volume 0: none of them changes here) makes no event: its output
+    /// stays 0 (the triangle's as it is) and what it did meanwhile is worked out at the
+    /// end. The level only depends on the four outputs, so it is asked for only when one
+    /// has changed (`Mixer`); it is added to the sum once a clock, in order.
+    fn run_quiet_events(&mut self, n: u32) {
+        const NEVER: u32 = u32::MAX;
+        if n == 0 {
+            return;
+        }
+        if self.level_dirty {
+            self.level = self.mix();
+        }
+        let first = if self.put { 1 } else { 2 };
+        // How often a timer fires in clocks 1 to n, if first at `at`, then every `every`.
+        let fires = |at: u32, every: u32| {
+            if at > n {
+                0
+            } else {
+                (n - at) / every + 1
+            }
+        };
+        // What a timer that next fires at `at` holds after clock n: the clocks its
+        // channel has in n + 1 .. at - 1.
+        let slow_first = if (n ^ first) & 1 == 0 { n + 2 } else { n + 1 };
+        let slow_timer = |at: u32| ((at - slow_first) / 2) as i32;
+        let slow = |timer: i32| first + 2 * timer as u32;
+
+        let tri_every = self.triangle.period as u32 + 1;
+        let mut tri_at = self.triangle.timer as u32 + 1;
+        let tri_heard = self.triangle.linear != 0 && self.triangle.length.value != 0;
+        let heard = |pulse: &Pulse| {
+            pulse.period >= 8
+                && pulse.target <= 0x7FF
+                && pulse.length.value > 0
+                && pulse.envelope.volume() != 0
+        };
+        let p1_every = 2 * (self.pulse1.period as u32 + 1);
+        let mut p1_at = slow(self.pulse1.timer);
+        let p1_heard = heard(&self.pulse1);
+        let p2_every = 2 * (self.pulse2.period as u32 + 1);
+        let mut p2_at = slow(self.pulse2.timer);
+        let p2_heard = heard(&self.pulse2);
+        let noise_every = 2 * (self.noise.period as u32 + 1);
+        let mut noise_at = slow(self.noise.timer);
+        let noise_heard = self.noise.length.value > 0 && self.noise.envelope.volume() != 0;
+        let mut dmc_at = slow(self.dmc.timer);
+        let mut dmc_last = 0;
+
+        let (hz, rate) = (self.cpu_hz as u32, self.box_rate as u32);
+        let mut phase = self.phase as u32;
+        // The first clock k with phase + k * rate >= hz. After a sample phase < rate,
+        // so then it is hz / rate, or one more.
+        let least = hz / rate;
+        let mut sample_at = hz.saturating_sub(phase).div_ceil(rate).max(1);
+        // The clock `phase` is of.
+        let mut phase_at = 0;
+
+        let mut now = 0;
+        let mut sum = self.accumulated;
+        let mut summed = self.accumulated_cycles as u32;
+        let mut add = self.level + self.expansion;
+        let hidden = |heard: bool, at: u32| if heard { at } else { NEVER };
+        loop {
+            let next = sample_at
+                .min(dmc_at)
+                .min(hidden(tri_heard, tri_at))
+                .min(hidden(p1_heard, p1_at))
+                .min(hidden(p2_heard, p2_at))
+                .min(hidden(noise_heard, noise_at));
+            let quiet = next.min(n + 1) - 1 - now;
+            for _ in 0..quiet {
+                sum += add;
+            }
+            summed += quiet;
+            if next > n {
+                break;
+            }
+            now = next;
+            let mut changed = false;
+            if tri_heard && tri_at == now {
+                tri_at += tri_every;
+                self.triangle.step = (self.triangle.step + 1) & 31;
+                self.triangle.output = TRIANGLE[self.triangle.step];
+                changed = true;
+            }
+            if p1_heard && p1_at == now {
+                p1_at += p1_every;
+                self.pulse1.step = (self.pulse1.step + 7) & 7;
+                let before = self.pulse1.output;
+                self.pulse1.update_output();
+                changed |= self.pulse1.output != before;
+            }
+            if p2_heard && p2_at == now {
+                p2_at += p2_every;
+                self.pulse2.step = (self.pulse2.step + 7) & 7;
+                let before = self.pulse2.output;
+                self.pulse2.update_output();
+                changed |= self.pulse2.output != before;
+            }
+            if noise_heard && noise_at == now {
+                noise_at += noise_every;
+                self.noise.shift = self.noise.shifted();
+                let before = self.noise.output;
+                self.noise.update_output();
+                changed |= self.noise.output != before;
+            }
+            if dmc_at == now {
+                let before = self.dmc.output;
+                self.dmc.timer = 0;
+                self.dmc.clock_timer();
+                dmc_last = now;
+                dmc_at += 2 * (self.dmc.timer as u32 + 1);
+                changed |= self.dmc.output != before;
+            }
+            if changed {
+                self.level = self.mixed();
+                add = self.level + self.expansion;
+            }
+            sum += add;
+            summed += 1;
+            if sample_at == now {
+                self.samples.push(sum / summed as f64);
+                (sum, summed) = (0.0, 0);
+                phase = phase + (now - phase_at) * rate - hz;
+                phase_at = now;
+                sample_at += least + (phase + least * rate < hz) as u32;
+            }
+        }
+        self.accumulated = sum;
+        self.accumulated_cycles = summed as i64;
+        self.phase = (phase + (n - phase_at) * rate) as i64;
+
+        // The channels not heard; then every timer as clock n leaves it.
+        if !tri_heard {
+            tri_at += fires(tri_at, tri_every) * tri_every;
+        }
+        self.triangle.timer = (tri_at - n - 1) as i32;
+        for (pulse, heard, at, every) in [
+            (&mut self.pulse1, p1_heard, p1_at, p1_every),
+            (&mut self.pulse2, p2_heard, p2_at, p2_every),
+        ] {
+            let mut at = at;
+            if !heard {
+                let times = fires(at, every);
+                at += times * every;
+                pulse.step = (pulse.step + 7 * (times as usize & 7)) & 7;
+            }
+            pulse.timer = slow_timer(at);
+        }
+        if !noise_heard {
+            let times = fires(noise_at, noise_every);
+            noise_at += times * noise_every;
+            for _ in 0..times {
+                self.noise.shift = self.noise.shifted();
+            }
+        }
+        self.noise.timer = slow_timer(noise_at);
+        self.dmc.timer = slow_timer(dmc_at);
+        self.dmc.reloaded = dmc_last == n;
+        self.frame_cycle += n;
+        // The slow channels' clocks: 1, 3, .. or 2, 4, .. up to n.
+        self.apu_cycle += ((n + 2 - first) / 2) as i64;
+        if n & 1 != 0 {
+            self.put = !self.put;
+        }
+    }
+
+    /// (Turbo.) `run_quiet` a clock at a time, but for the stretches between timers.
+    fn run_quiet_clocks(&mut self, n: u32) {
         let mut left = n;
         while left > 0 {
             // Turbo: the stretch before the next timer fires or sample is due, at once.
@@ -1255,19 +1505,18 @@ impl Apu {
         self.pulse1.update_output();
         self.pulse2.update_output();
         self.noise.update_output();
-        let pulses = self.pulse1.output as i32 + self.pulse2.output as i32;
-        let mut level = if pulses != 0 {
-            95.88 / (8128.0 / pulses as f64 + 100.0)
-        } else {
-            0.0
-        };
-        let tnd = self.triangle.output as f64 / 8227.0
-            + self.noise.output as f64 / 12241.0
-            + self.dmc.output as f64 / 22638.0;
-        if tnd != 0.0 {
-            level += 159.79 / (1.0 / tnd + 100.0);
-        }
-        level
+        self.mixed()
+    }
+
+    /// The level of the channels' outputs as they stand: the pulses' part, and the other
+    /// three's, if that is not 0, added to it.
+    #[inline(always)]
+    fn mixed(&mut self) -> f64 {
+        let pulses = PULSES[(self.pulse1.output + self.pulse2.output) as usize & 31];
+        pulses
+            + self
+                .mixer
+                .tnd(self.triangle.output, self.noise.output, self.dmc.output)
     }
 
     /// The box filter's samples since the last call, before the low-pass
@@ -1517,6 +1766,86 @@ impl AnalogueStage {
 #[cfg(test)]
 mod taps_table_tests {
     use super::*;
+
+    /// (Turbo, step 22.) `run_quiet` leaves everything as `clock` does, on random
+    /// channels and stretches: every state byte and every sample's bits.
+    #[test]
+    fn run_quiet_is_clock() {
+        fn below(x: &mut u32, limit: u32) -> u32 {
+            *x ^= *x << 13;
+            *x ^= *x >> 17;
+            *x ^= *x << 5;
+            (*x >> 4) % limit
+        }
+        // Channels in any state, then clocks enough for writes to settle.
+        let channels = |seed: u32| {
+            let mut x = seed;
+            let mut random = |limit: u32| below(&mut x, limit);
+            let mut apu = Apu::new(random(2) != 0, 44_100, ApuTables::Ntsc, false, false);
+            // Any registers, then clocks to settle and get past the frame counter's reset.
+            let periods = [0, 1, 7, 8, 9, 40, 300, 0x7FF];
+            for pulse in [&mut apu.pulse1, &mut apu.pulse2] {
+                pulse.period = periods[random(8) as usize];
+                pulse.timer = random(pulse.period as u32 + 1) as i32;
+                pulse.duty = random(4) as usize;
+                pulse.step = random(8) as usize;
+                pulse.length.value = [0, 1, 20][random(3) as usize];
+                pulse.envelope.set(random(256) as u8);
+                pulse.sweep_shift = random(8) as u8;
+                pulse.sweep_negate = random(2) != 0;
+                pulse.update_target();
+            }
+            apu.triangle.period = periods[random(8) as usize];
+            apu.triangle.timer = random(apu.triangle.period as u32 + 1) as i32;
+            apu.triangle.linear = [0, 5][random(2) as usize];
+            apu.triangle.length.value = [0, 9][random(2) as usize];
+            apu.noise.write(2, random(256) as u8);
+            apu.noise.timer = random(apu.noise.period as u32 + 1) as i32;
+            apu.noise.envelope.set(random(256) as u8);
+            apu.noise.length.value = [0, 1, 20][random(3) as usize];
+            apu.noise.shift = random(0x7FFF) as u16 + 1;
+            apu.dmc.output = random(128) as u8;
+            apu.dmc.silence = random(2) != 0;
+            apu.dmc.shift = random(256) as u8;
+            apu.dmc.buffer = (random(2) != 0).then_some(random(256) as u8);
+            apu.dmc.bits = 1 + random(8) as u8;
+            apu.dmc.timer = random(100) as i32;
+            apu.expansion = [0.0, 0.125][random(2) as usize];
+            apu.level_dirty = true;
+            for _ in 0..40 {
+                apu.clock();
+            }
+            apu
+        };
+        let mut seen = [0u32; 2];
+        for case in 1..=3_000u32 {
+            let seed = case.wrapping_mul(0x9E37_79B9);
+            let (mut apu, mut each) = (channels(seed), channels(seed));
+            let mut x = !seed;
+            let mut random = |limit: u32| below(&mut x, limit);
+            let state = |apu: &Apu| bincode::serialize(apu).unwrap();
+            assert!(state(&apu) == state(&each));
+            let mut left = apu.quiet_clocks();
+            while left > 0 {
+                let most = [4, 70, 2_000][random(3) as usize];
+                let n = (1 + random(most)).min(left);
+                left -= n;
+                apu.run_quiet(n);
+                for _ in 0..n {
+                    each.clock();
+                }
+                assert!(state(&apu) == state(&each), "case {case}, {n} clocks");
+                seen[0] += 1;
+                if random(6) == 0 {
+                    break;
+                }
+            }
+            let bits = |apu: &Apu| apu.samples.iter().map(|s| s.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&apu), bits(&each), "case {case}");
+            seen[1] += apu.samples.len() as u32;
+        }
+        assert!(seen[0] > 3_000 && seen[1] > 100_000, "{seen:?}");
+    }
 
     /// (Turbo.) Outputs computed ahead in pieces, as samples arrive, are the
     /// ones `take_samples` computes alone, bit for bit, and leave the same history.
