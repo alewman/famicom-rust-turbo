@@ -1088,7 +1088,8 @@ impl Apu {
     /// (Turbo.) How many of the next clocks are sure to change nothing the board
     /// samples between APU register accesses: the IRQ output, the DMC's DMA
     /// request and abort. Zero unless the DMC is idle (no bytes left, its last
-    /// stop not recent, nothing pending), no countdown runs (a $4017 write, the
+    /// stop not recent, nothing pending) or has a byte in hand (`dmc_quiet`), no
+    /// countdown runs (a $4017 write, the
     /// frame IRQ's clear, the DMC's enable hold and reload, length settling) and
     /// the frame counter's quiet window (`quiet`, no step in it) holds them. A
     /// board may count such clocks and run them later, in order: the same clocks,
@@ -1103,7 +1104,6 @@ impl Apu {
             || self.dmc_request
             || self.dmc_abort
             || self.reload_waiting
-            || self.dmc.remaining != 0
             // The DMC's timer may still request or abort a cycle or two after a
             // stop (clock: `stopped_in`); well after it, it cannot.
             || self.stopped_in + 4 >= self.apu_cycle
@@ -1115,7 +1115,28 @@ impl Apu {
         if mode5 != self.mode5 || next < first || next >= end {
             return 0;
         }
-        end - next
+        (end - next).min(self.dmc_quiet())
+    }
+
+    /// (Turbo, step 23.) How many of the next clocks come before the DMC, with bytes
+    /// left, does more than play the bits it has: before its timer fires for the last of
+    /// them, when the buffer moves to the shifter and the next byte is asked for
+    /// (`clock`). Its timer fires after `timer` more of its clocks (every other one,
+    /// `run_quiet_events`), then every `period` + 1. None when the buffer is empty: a
+    /// byte is on its way or the empty shifter's end counts.
+    #[inline(always)]
+    fn dmc_quiet(&self) -> u32 {
+        let dmc = &self.dmc;
+        if dmc.remaining == 0 {
+            return u32::MAX;
+        }
+        if dmc.buffer.is_none() {
+            return 0;
+        }
+        let before = dmc.timer as u32 + (dmc.bits as u32 - 1) * (dmc.period as u32 + 1);
+        // Its clocks are 1, 3, .. from now if `put` is true, else 2, 4, ..: the firing
+        // is on clock 2 * before + 1, or one later.
+        2 * before + if self.put { 0 } else { 1 }
     }
 
     /// (Turbo.) `n` clocks, each as `clock` does it, where `quiet_clocks` said at
@@ -1810,6 +1831,7 @@ mod taps_table_tests {
             apu.dmc.buffer = (random(2) != 0).then_some(random(256) as u8);
             apu.dmc.bits = 1 + random(8) as u8;
             apu.dmc.timer = random(100) as i32;
+            apu.dmc.remaining = [0, 50][random(2) as usize];
             apu.expansion = [0.0, 0.125][random(2) as usize];
             apu.level_dirty = true;
             for _ in 0..40 {
