@@ -60,6 +60,11 @@ fn same_frame_by_frame(name: &str, rom: &[u8], frames: u32) {
             bulk.instructions, single.instructions,
             "{name}, frame {frame}"
         );
+        // (The samples since the frame before: a state holds only the one under way.)
+        assert!(
+            bulk.take_samples() == single.take_samples(),
+            "{name}: the sound differs in frame {frame}"
+        );
         assert!(
             save_state(&bulk) == save_state(&single),
             "{name}: the state differs after frame {frame}"
@@ -302,6 +307,122 @@ fn a_sound_chip_that_is_heard() {
         0xA9, 0x7F, 0x8D, 0x00, 0x90, 0xA9, 0x53, 0x8D, 0x01, 0x90, 0xA9, 0x80, 0x8D, 0x02, 0x90, 0x4C, 0x1E, 0xE0,
     ]);
     same_frame_by_frame("the VRC6 heard", &board(24, &main, &[RTI]), 6);
+}
+
+/// LDA #value; STA address for each.
+fn pokes(list: &[(u16, u8)]) -> Vec<u8> {
+    list.iter()
+        .flat_map(|&(address, value)| {
+            let [low, high] = address.to_le_bytes();
+            [0xA9, value, 0x8D, low, high]
+        })
+        .collect()
+}
+
+/// A sound chip set up by `first`, then for ever `on`, a wait, `off`, a wait: heard, changed
+/// at many places of a frame, and silent again if `off` makes it so. IRQs are let in; the
+/// VRC6's own is acknowledged, counted in $30, and $4017 written, after which the APU has
+/// clocks that are not quiet, run one by one.
+#[rustfmt::skip] // bytes by instruction
+fn sounding(name: &str, mapper: u8, first: &[(u16, u8)], on: &[(u16, u8)], off: &[(u16, u8)]) {
+    for cycles in [2, 3, 4, 5, 60, 61, 62] {
+        let mut main = after_start(&pokes(first));
+        main.extend(pokes(&[(0x4017, 0x40)]));
+        main.push(0x58); // CLI
+        let again = 0xE000 + main.len() as u16;
+        for list in [on, off] {
+            main.extend(pokes(list));
+            main.extend([0xA0, 0x03, 0xA2, 0x00, 0xCA, 0xD0, 0xFD, 0x88, 0xD0, 0xFA]);
+            main.extend(delay(cycles));
+        }
+        main.extend([0x4C, again as u8, (again >> 8) as u8]);
+        let mut irq = vec![0x48];
+        irq.extend(pokes(&[(0xF002, 0x00), (0x4017, 0x40)]));
+        irq.extend([0xE6, 0x30, 0x68, RTI]);
+        same_frame_by_frame(name, &board(mapper, &main, &irq), 6);
+    }
+}
+
+#[test]
+fn the_vrc6_on_and_off() {
+    // A pulse and the sawtooth.
+    let first = [(0x9001, 0x53), (0xB000, 0x07), (0xB001, 0x31)];
+    let on = [(0x9000, 0x3F), (0x9002, 0x80), (0xB002, 0x80)];
+    let off = [(0x9002, 0x00), (0xB002, 0x00)];
+    sounding("the VRC6 on and off", 24, &first, &on, &off);
+}
+
+#[test]
+fn the_vrc6_with_its_irq() {
+    // The same pulse, a sawtooth that moves every 34 cycles, and an IRQ every 256.
+    let first = [
+        (0x9001, 0x53),
+        (0x9000, 0x3F),
+        (0xB000, 0x07),
+        (0xB001, 0x10),
+        (0xB002, 0x80),
+        (0xF000, 0x00),
+        (0xF001, 0x07),
+    ];
+    sounding(
+        "the VRC6 and its IRQ",
+        24,
+        &first,
+        &[(0x9002, 0x80)],
+        &[(0x9002, 0x81)],
+    );
+}
+
+#[test]
+fn the_vrc7_on_and_off() {
+    // Channel 0: instrument 3 at full volume, a note, key on; key off.
+    let first = [
+        (0x9010, 0x30),
+        (0x9030, 0x30),
+        (0x9010, 0x10),
+        (0x9030, 0x80),
+        (0x9010, 0x20),
+    ];
+    sounding(
+        "the VRC7 on and off",
+        85,
+        &first,
+        &[(0x9030, 0x17)],
+        &[(0x9030, 0x07)],
+    );
+}
+
+#[test]
+fn the_5b_on_and_off() {
+    // Channel A's tone; its volume 15, then 0.
+    let first = [
+        (0xC000, 0),
+        (0xE000, 0x09),
+        (0xC000, 7),
+        (0xE000, 0x3E),
+        (0xC000, 8),
+    ];
+    sounding(
+        "the 5B on and off",
+        69,
+        &first,
+        &[(0xE000, 0x0F)],
+        &[(0xE000, 0x00)],
+    );
+}
+
+#[test]
+fn the_mmc5_on_and_off() {
+    // Its first pulse, and its PCM level; the pulse off by $5015.
+    let first = [(0x5000, 0xBF), (0x5002, 0x31)];
+    let on = [(0x5015, 0x01), (0x5003, 0x08), (0x5011, 0x40)];
+    sounding(
+        "the MMC5 on and off",
+        5,
+        &first,
+        &on,
+        &[(0x5015, 0x00), (0x5011, 0x10)],
+    );
 }
 
 /// Each frame, with the sprites at $0000: the background at `before`, rendering on, the

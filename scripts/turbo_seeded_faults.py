@@ -778,14 +778,9 @@ FAULTS = [
         "            ((self.prescaler as i64 + 341 * clocks) + 2)",
         "caught",
     ),
-    (
-        "routed-sound-quiet",
-        "src/board.rs",
-        "        self.apu_quiet_until = if self.catch_up && (!self.route_audio || self.late) {",
-        "        self.apu_quiet_until = if self.catch_up {",
-        "caught",
-        "tests",
-    ),
+    # (routed-sound-quiet was here: quiet clocks counted though a chip is heard. Since step 33
+    # every board with a sound chip that catches up runs late, so the test in apu_reschedule
+    # is only a guard for a board to come.)
     (
         "late-writes-untold",
         "src/board.rs",
@@ -836,13 +831,16 @@ FAULTS = [
         "tests",
     ),
     # Step 33, the APU's clocks between a heard sound chip's changes: the level taken a cycle
-    # early, and a chip that sounds taken for a silent one. (Cases: rung 5's dumps.)
+    # early; a chip that sounds taken for a silent one, by a write or from the start; a write
+    # that the chip takes over a cycle later; a change of the level inside a stretch not seen;
+    # a clock by itself without the level; the board clocked for its IRQ before the APU was.
     (
         "loud-level-a-cycle-early",
         "src/board.rs",
         "            self.ppu.cart.sound_until(first);\n",
         "            self.ppu.cart.sound_until(first + self.cycle_ticks);\n",
         "caught",
+        "tests",
     ),
     (
         "loud-taken-for-silent",
@@ -850,6 +848,55 @@ FAULTS = [
         "        self.loud = self.route_audio && !self.ppu.cart.silent();\n",
         "        self.loud = false;\n",
         "caught",
+        "tests",
+    ),
+    (
+        "loud-taken-for-silent-from-the-start",
+        "src/board.rs",
+        "        self.loud = self.late && self.route_audio && !self.ppu.cart.silent();\n",
+        "        self.loud = false;\n",
+        "caught",
+        "tests",
+    ),
+    (
+        "loud-write-taken-over-at-once",
+        "src/board.rs",
+        "                // (A chip may take a write over in its next cycle only.)\n                self.ppu.cart.sound_until(t);\n",
+        "",
+        "caught",
+        "tests",
+    ),
+    (
+        "loud-change-unseen",
+        "src/cartridge/connector.rs",
+        "if self.expansion().to_bits() != level {",
+        "if false && self.expansion().to_bits() != level {",
+        "caught",
+        "tests",
+    ),
+    (
+        "loud-change-unseen-mmc5",
+        "src/cartridge/mmc5.rs",
+        "if self.sound.expansion.to_bits() != level {",
+        "if false && self.sound.expansion.to_bits() != level {",
+        "caught",
+        "tests",
+    ),
+    (
+        "loud-clock-without-the-level",
+        "src/board.rs",
+        "                self.apu.expansion = self.ppu.cart.expansion();\n                self.apu_at = t;\n",
+        "                self.apu_at = t;\n",
+        "caught",
+        "tests",
+    ),
+    (
+        "loud-irq-before-the-sound",
+        "src/board.rs",
+        "        if self.loud {\n            self.apu_flush();\n        }\n        self.ppu.cart.late_until(t + self.cycle_ticks);",
+        "        self.ppu.cart.late_until(t + self.cycle_ticks);",
+        "caught",
+        "tests",
     ),
 ]
 
