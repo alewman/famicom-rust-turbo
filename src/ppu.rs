@@ -2968,7 +2968,6 @@ impl Ppu {
         let v = self.v & 0x3FFF;
         let next = (self.v + if self.ctrl & 0x04 != 0 { 32 } else { 1 }) & 0x7FFF;
         if !self.events.is_empty()
-            || self.tell_time
             || self.time + (DELAY_2007_INCREMENT + 2) * self.dot_ticks >= until
             || self.rendering_now()
             || self.waking
@@ -2982,7 +2981,11 @@ impl Ppu {
             return false;
         }
         self.drive(value, 0xFF);
+        // (A late board is told the dot the write would have come at.)
+        let now = self.time;
+        self.time = now + (DELAY_2007_WRITE + 1) * self.dot_ticks;
         self.bus_write(v, value);
+        self.time = now;
         self.v = next;
         true
     }

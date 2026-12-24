@@ -708,6 +708,58 @@ FAULTS = [
         "caught",
         "tests",
     ),
+    # Steps 28 and 29, the MMC5 late: the frame not left after three cycles without a fetch, its
+    # IRQ's bound three lines late, $5204, the NMI vector and its registers without the fetches
+    # before them, and the view it lends of the other CHR set or a tile short in the count.
+    (
+        "late-idle-long",
+        "src/cartridge/mmc5.rs",
+        "        if cycle(t) - cycle(self.late.last_read) > 3 {",
+        "        if cycle(t) - cycle(self.late.last_read) > 300 {",
+        "caught",
+    ),
+    (
+        "late-irq-line-late",
+        "src/cartridge/mmc5.rs",
+        "        now + (lines - 1) * 106 * self.b.cpu_cycle_ticks",
+        "        now + (lines + 2) * 106 * self.b.cpu_cycle_ticks",
+        "caught",
+    ),
+    (
+        "late-status-unsynced",
+        "src/board.rs",
+        "        if self.late && ((0x4020..0x6000).contains(&address) || address & 0xFFFE == 0xFFFA) {",
+        "        if self.late && address & 0xFFFE == 0xFFFA {",
+        "caught",
+    ),
+    (
+        "late-vector-from-the-copy",
+        "src/board.rs",
+        "                self.prg_end = if self.late { 0xFFFA } else { 0x10000 };",
+        "                self.prg_end = 0x10000;",
+        "caught",
+    ),
+    (
+        "late-registers-unsynced",
+        "src/board.rs",
+        "        let low = self.late && ((0x4020..0x6000).contains(&address) || address == 0x4014);",
+        "        let low = false;",
+        "caught",
+    ),
+    (
+        "late-view-other-set",
+        "src/cartridge/mmc5.rs",
+        "                !sprites\n            } else {",
+        "                sprites\n            } else {",
+        "caught",
+    ),
+    (
+        "late-view-uncounted",
+        "src/cartridge/mmc5.rs",
+        "        self.fetch += fetches;",
+        "        self.fetch += fetches - 4;",
+        "caught",
+    ),
 ]
 
 
