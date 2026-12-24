@@ -53,6 +53,12 @@ pub trait ExpansionDevice: crate::state::Snapshot {
     fn set_out(&mut self, value: u8, ppu: &Ppu);
     fn read(&mut self, port: usize, ppu: &Ppu) -> u8;
     fn clock(&mut self, port: usize, ppu: &Ppu);
+    /// (Turbo, step 35.) Whether it looks at the PPU it is handed: the picture, or the time.
+    /// Then no run catches up, and the PPU is at every access where it was. False only for a
+    /// device that never does.
+    fn looks_at_ppu(&self) -> bool {
+        true
+    }
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 
@@ -225,6 +231,9 @@ impl ExpansionDevice for HoriAdapter {
     fn clock(&mut self, port: usize, _: &Ppu) {
         self.ports[port].clock();
     }
+    fn looks_at_ppu(&self) -> bool {
+        false
+    }
     any_mut!();
 }
 
@@ -246,6 +255,9 @@ impl ExpansionDevice for ExpansionPads {
     }
     fn clock(&mut self, port: usize, _: &Ppu) {
         self.pads[port].clock();
+    }
+    fn looks_at_ppu(&self) -> bool {
+        false
     }
     any_mut!();
 }

@@ -185,6 +185,7 @@ FAULTS = [
         "        let at = self.at_latch;\n        let fill = |set: bool|",
         "        let at = (self.at_byte >> (((self.v >> 4) & 4) | (self.v & 2))) & 3;\n        let fill = |set: bool|",
         "caught",
+        "tests",
     ),
     (
         "tile-pattern-swap",
@@ -895,6 +896,34 @@ FAULTS = [
         "src/board.rs",
         "        if self.loud {\n            self.apu_flush();\n        }\n        self.ppu.cart.late_until(t + self.cycle_ticks);",
         "        self.ppu.cart.late_until(t + self.cycle_ticks);",
+        "caught",
+        "tests",
+    ),
+    # Step 18's run of whole tiles, the attribute of the next tile (`tile-attr-next` is the same
+    # in the one tile a line that is drawn by itself).
+    (
+        "tiles-run-attr-next",
+        "src/ppu.rs",
+        "            at = (at_byte >> (((v >> 4) & 4) | (v & 2))) & 3;",
+        "            at = (at_byte >> (((v >> 4) & 4) | ((v + 1) & 2))) & 3;",
+        "caught",
+        "tests",
+    ),
+    # Step 35, a run that catches up with something in the expansion port: a device that looks
+    # at the PPU let through; the extra pads' strobe not waited for by plain cycles.
+    (
+        "expansion-that-looks-let-through",
+        "src/peripherals.rs",
+        "    fn looks_at_ppu(&self) -> bool {\n        true\n    }",
+        "    fn looks_at_ppu(&self) -> bool {\n        false\n    }",
+        "caught",
+        "tests",
+    ),
+    (
+        "plain-ignores-strobe",
+        "src/board.rs",
+        "            || self.strobe.is_some()\n",
+        "",
         "caught",
         "tests",
     ),

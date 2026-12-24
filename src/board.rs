@@ -352,7 +352,7 @@ impl Board {
     /// Catch-up on, for one run of the CPU ([`crate::System`]'s run calls), when
     /// nothing attached can see the PPU run late: a cartridge that says it is
     /// passive on the PPU side (`ppu_passive`), standard controllers in both ports
-    /// (the others read the picture or the PPU's time), no expansion device, no
+    /// (the others read the picture or the PPU's time), no expansion device that does so, no
     /// Vs. mainboard and no disk-change observer. Otherwise nothing changes: the
     /// PPU runs to every cycle as inherited.
     ///
@@ -363,7 +363,10 @@ impl Board {
         let passive = self.ppu.cart.ppu_passive();
         let deferrable = self.ppu.cart.ppu_deferrable();
         let alone = !self.every_cycle
-            && self.expansion.is_none()
+            && self
+                .expansion
+                .as_ref()
+                .is_none_or(|device| !device.looks_at_ppu())
             && self.vs.is_none()
             && self.auto_disk.is_none()
             && self

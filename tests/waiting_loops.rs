@@ -4,7 +4,13 @@
 //! as inherited, which takes none of them: the whole state after each frame, byte for byte.
 //! The programs are ours, a few bytes each: loops that read what no game in the case tables waits on.
 
-use famicom_rust::{state::save_state, System};
+use famicom_rust::{
+    peripherals::{
+        grey_palette, ExpansionPads, FamicomZapper, HoriAdapter, TapPort, Vaus, VausFamicom, Zapper,
+    },
+    state::save_state,
+    System,
+};
 
 /// An NROM image (32 KB, CHR RAM): `reset` at $8000, `nmi` at $9000, `irq` at $9100.
 fn rom(reset: &[u8], nmi: &[u8], irq: &[u8]) -> Vec<u8> {
@@ -44,12 +50,19 @@ fn delay(cycles: usize) -> Vec<u8> {
 }
 
 fn same_frame_by_frame(name: &str, rom: &[u8], frames: u32) {
+    same_with(name, rom, frames, |_| {});
+}
+
+/// The same with something plugged in.
+fn same_with(name: &str, rom: &[u8], frames: u32, plug: impl Fn(&mut System)) {
     let new = || {
         let mut machine = System::machine_for(rom).unwrap();
         machine.famicom_audio_through_cart = true;
         System::from_rom(rom, machine, None).unwrap()
     };
     let (mut bulk, mut single) = (new(), new());
+    plug(&mut bulk);
+    plug(&mut single);
     single.cpu.bus.every_cycle = true;
     for frame in 1..=frames {
         bulk.run_frames(1);
@@ -466,5 +479,76 @@ fn mmc3_a_fall_in_the_first_tile() {
     for cycles in 2..118 {
         let rom = mmc3_there_and_back(0x10, 60, cycles, 0x00, 0x10);
         same_frame_by_frame("MMC3, $2000 = 0, $10", &rom, 9);
+    }
+}
+
+#[rustfmt::skip] // bytes by instruction
+#[test]
+fn a_picture_whose_tiles_and_colours_all_differ() {
+    // $0000 to $27FF full of X ^ Y, 32 colours, then a still picture at each fine scroll: the
+    // first tile of a line (dots 9-16) is drawn by itself, those after it in one run.
+    for x in 0..8 {
+        let mut main = after_start(&pokes(&[(0x2006, 0x00), (0x2006, 0x00)]));
+        main.extend([
+            0xA0, 0x28, 0xA2, 0x00, 0x84, 0x10,
+            0x8A, 0x45, 0x10, 0x8D, 0x07, 0x20, 0xE8, 0xD0, 0xF7, 0x88, 0xD0, 0xF2,
+        ]);
+        main.extend(pokes(&[(0x2006, 0x3F), (0x2006, 0x00)]));
+        main.extend([0xA2, 0x1F, 0x8A, 0x8D, 0x07, 0x20, 0xCA, 0x10, 0xF9]);
+        main.extend(pokes(&[(0x2006, 0x00), (0x2006, 0x00), (0x2005, 0x28 | x), (0x2005, 0x35), (0x2001, 0x1E)]));
+        let here = 0x8000 + main.len() as u16;
+        main.extend([0x4C, here as u8, (here >> 8) as u8]);
+        same_frame_by_frame("a picture of many colours", &rom(&main, &[RTI], &[RTI]), 13);
+    }
+}
+
+/// loop: strobe; eight times LDA $4016, LDA $4017, kept at $0300 and $0310; INC $30, and so
+/// many cycles more. In a picture that is on.
+fn ports(cycles: usize) -> Vec<u8> {
+    let mut wait = pokes(&[(0x4016, 0x01), (0x4016, 0x00)]);
+    wait.extend([
+        0xA2, 0x08, 0xAD, 0x16, 0x40, 0x9D, 0x00, 0x03, 0xAD, 0x17, 0x40, 0x9D, 0x10, 0x03, 0xCA,
+        0xD0, 0xF1, 0xE6, 0x30,
+    ]);
+    wait.extend(delay(cycles));
+    wait.extend([0x4C, 0x00, 0x81]);
+    rom(&picture(60, 0, &wait), &[RTI], &[RTI])
+}
+
+#[test]
+fn players_3_and_4_of_a_famicom() {
+    for cycles in 2..9 {
+        same_with("the expansion port's pads", &ports(cycles), 9, |system| {
+            let mut pads = ExpansionPads::default();
+            (pads.pads[0].buttons, pads.pads[1].buttons) = (0x95, 0x3A);
+            system.board().expansion = Some(Box::new(pads));
+        });
+        same_with("the Hori adapter", &ports(cycles), 9, |system| {
+            let mut adapter = HoriAdapter::new();
+            for n in 0..4 {
+                TapPort::player(&mut adapter.ports, n).buttons = 0x59 << n;
+            }
+            system.board().expansion = Some(Box::new(adapter));
+        });
+    }
+}
+
+#[test]
+fn devices_that_look_at_the_ppu() {
+    // The Zapper at the picture where the beam is, the paddle at the time of each signal,
+    // which it keeps.
+    for cycles in 2..9 {
+        same_with("the Famicom's Zapper", &ports(cycles), 9, |system| {
+            // (The picture's solid background is $1D: a white one here, which lights it.)
+            let mut palette = grey_palette();
+            palette[0x1D] = [255; 3];
+            let mut zapper = Zapper::new(&system.board().ppu, &palette);
+            zapper.aim = Some((120, 100));
+            system.board().expansion = Some(Box::new(FamicomZapper { zapper }));
+        });
+        same_with("the Famicom's paddle", &ports(cycles), 9, |system| {
+            let vaus = Vaus::new(system.board().ppu.timing.master_hz);
+            system.board().expansion = Some(Box::new(VausFamicom { vaus, second: None }));
+        });
     }
 }
