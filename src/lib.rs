@@ -126,7 +126,9 @@ pub mod ticks {
         // SAFETY: svcGetSystemTick (SVC 0x28) returns the tick in r0 and r1; the
         // kernel may change the other caller-saved registers (it left r2 holding
         // a CPSR on the device: a data abort), hence clobber_abi("C").
-        unsafe { core::arch::asm!("svc 0x28", out("r0") lo, out("r1") hi, clobber_abi("C"), options(nostack)) };
+        unsafe {
+            core::arch::asm!("svc 0x28", out("r0") lo, out("r1") hi, clobber_abi("C"), options(nostack))
+        };
         (hi as u64) << 32 | lo as u64
     }
     #[cfg(not(target_os = "horizon"))]
@@ -135,7 +137,10 @@ pub mod ticks {
     pub fn now() -> u64 {
         use std::sync::OnceLock;
         static START: OnceLock<std::time::Instant> = OnceLock::new();
-        START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_nanos() as u64
     }
 }
 

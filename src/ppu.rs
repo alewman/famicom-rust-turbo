@@ -474,7 +474,11 @@ impl Ppu {
                 let t0 = crate::ticks::now();
                 self.pixel_span(line, dot + 1, last);
                 #[cfg(feature = "ppu-ticks")]
-                crate::ticks::add(crate::ticks::PIXEL, crate::ticks::now() - t0, (last - dot) as u64);
+                crate::ticks::add(
+                    crate::ticks::PIXEL,
+                    crate::ticks::now() - t0,
+                    (last - dot) as u64,
+                );
                 continue;
             }
             if self.sprite_dot_ready(line, dot + 1)
@@ -494,7 +498,11 @@ impl Ppu {
                 let t0 = crate::ticks::now();
                 self.sprite_span(line, dot + 1, last);
                 #[cfg(feature = "ppu-ticks")]
-                crate::ticks::add(crate::ticks::SPRITE, crate::ticks::now() - t0, (last - dot) as u64);
+                crate::ticks::add(
+                    crate::ticks::SPRITE,
+                    crate::ticks::now() - t0,
+                    (last - dot) as u64,
+                );
                 continue;
             }
             if (1..DOTS - 4).contains(&dot)
