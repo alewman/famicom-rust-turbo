@@ -143,15 +143,15 @@ FAULTS = [
     (
         "apu-quiet-dmc",
         "src/apu.rs",
-        "            || self.dmc.remaining != 0\n",
-        "",
+        "        (end - next).min(self.dmc_quiet())\n    }",
+        "        end - next\n    }",
         "caught",
     ),
     (
         "apu-quiet-long",
         "src/apu.rs",
-        "        end - next\n    }",
-        "        end - next + 8\n    }",
+        "        (end - next).min(self.dmc_quiet())\n    }",
+        "        (end - next + 8).min(self.dmc_quiet())\n    }",
         "caught",
     ),
     # (A $4015 read without the owed clocks is an equivalent mutant: inside a
@@ -258,8 +258,8 @@ FAULTS = [
     (
         "mmc3-irq-unbounded",
         "src/cartridge/mmc3.rs",
-        "        if m.irq || !m.irq_enabled {",
-        "        if true || m.irq || !m.irq_enabled {",
+        "    fn irq_quiet_until(&self, now: i64) -> i64 {\n        let m = &self.m;\n        if m.irq || !m.irq_enabled {",
+        "    fn irq_quiet_until(&self, now: i64) -> i64 {\n        let m = &self.m;\n        if true || m.irq || !m.irq_enabled {",
         "caught",
     ),
     # The same with the worker on: unbounded, the worker runs the fetch that
@@ -267,8 +267,8 @@ FAULTS = [
     (
         "mmc3-irq-unbounded-threads",
         "src/cartridge/mmc3.rs",
-        "        if m.irq || !m.irq_enabled {",
-        "        if true || m.irq || !m.irq_enabled {",
+        "    fn irq_quiet_until(&self, now: i64) -> i64 {\n        let m = &self.m;\n        if m.irq || !m.irq_enabled {",
+        "    fn irq_quiet_until(&self, now: i64) -> i64 {\n        let m = &self.m;\n        if true || m.irq || !m.irq_enabled {",
         "caught",
         "threads",
     ),
@@ -341,22 +341,22 @@ FAULTS = [
     (
         "loop-register-read-unmarked",
         "src/board.rs",
-        "        if stalled || !(address < 0x2000 || (address >= 0x8000 && self.prg_direct)) {",
+        "        if stalled || !(address < 0x2000 || (address >= 0x8000 && self.prg_direct) || status) {",
         "        if stalled {",
         "caught",
     ),
     (
         "loop-past-due",
         "src/board.rs",
-        "        let last = self.apu_quiet_until.min(self.ppu_due - 1).min(end);",
-        "        let last = self.apu_quiet_until.min(self.ppu_due + 2 * ct).min(end);",
+        "        let mut last = self.apu_quiet_until.min(self.ppu_due - 1).min(end);",
+        "        let mut last = self.apu_quiet_until.min(self.ppu_due + 2 * ct).min(end);",
         "caught",
     ),
     (
         "loop-past-quiet",
         "src/board.rs",
-        "        let last = self.apu_quiet_until.min(self.ppu_due - 1).min(end);",
-        "        let last = (self.apu_quiet_until + 3 * ct).min(self.ppu_due - 1).min(end);",
+        "        let mut last = self.apu_quiet_until.min(self.ppu_due - 1).min(end);",
+        "        let mut last = (self.apu_quiet_until + 3 * ct).min(self.ppu_due - 1).min(end);",
         "caught",
     ),
     (
@@ -491,6 +491,173 @@ FAULTS = [
         "                    self.status |= VBL;\n",
         "                    self.status |= VBL | 0x01;\n",
         "passes",
+    ),
+    # Step 18, a line's whole tiles in one loop (Ppu::tiles_run): sprite 0's hit not noted, the
+    # fine scroll of 1 taken as 2, the pixel of the tile before the last from the wrong bit,
+    # the attribute not left in the shifters, the nametable kept at column 31.
+    (
+        "tiles-run-sprite0-unseen",
+        "src/ppu.rs",
+        "                        if bg != 0 && sprite & IS_SPRITE0 != 0 {\n                            self.status |= SPRITE0;",
+        "                        if false {\n                            self.status |= SPRITE0;",
+        "caught",
+    ),
+    (
+        "tiles-run-fine-1",
+        "src/ppu.rs",
+        "                let from = 4 * (fine - 1);",
+        "                let from = 4 * (fine.max(2) - 1);",
+        "caught",
+    ),
+    (
+        "tiles-run-oldest-bit",
+        "src/ppu.rs",
+        "            oldest |= ((s >> 15) as u32) << (28 + plane);",
+        "            oldest |= (((s >> 14) & 1) as u32) << (28 + plane);",
+        "caught",
+    ),
+    (
+        "tiles-run-shifter-byte",
+        "src/ppu.rs",
+        "            let r = (((bytes_before >> (8 * plane)) & 0xFF) << 8)",
+        "            let r = (((bytes >> (8 * plane)) & 0xFF) << 8)",
+        "caught",
+    ),
+    (
+        "tiles-run-page-kept",
+        "src/ppu.rs",
+        "                v = (v & !0x1F) ^ 0x0400;\n                page = ciram_page(v);",
+        "                v = (v & !0x1F) ^ 0x0400;",
+        "caught",
+    ),
+    # Steps 19 and 20: a time's dots rounded up, and an A12 fall's cycle.
+    (
+        "whole-dots-up",
+        "src/ppu.rs",
+        "        (time as u32 / ticks as u32) as i64",
+        "        (time as u32).div_ceil(ticks as u32) as i64",
+        "caught",
+    ),
+    (
+        "mmc3-fall-rounded-up",
+        "src/cartridge/mmc3.rs",
+        "(since as u32 / ticks as u32) as i64 * ticks",
+        "(since as u32).div_ceil(ticks as u32) as i64 * ticks",
+        "caught",
+    ),
+    # Step 21, sprite slots through the view: a slot past the sprites found drawn, the
+    # pattern's latch three slots late for the cartridge, the flip forgotten; the next line's first tile with the
+    # attribute of none.
+    (
+        "slot-view-empty-slot",
+        "src/ppu.rs",
+        "        if slot >= self.sprite_count {\n            (lo, hi) = (0, 0);\n        } else if",
+        "        if slot > self.sprite_count {\n            (lo, hi) = (0, 0);\n        } else if",
+        "caught",
+    ),
+    (
+        "slot-view-a12-late",
+        "src/ppu.rs",
+        "            self.time = start + 4 * ticks;\n            self.ale(pattern);",
+        "            self.time = start + 28 * ticks;\n            self.ale(pattern);",
+        "caught",
+    ),
+    (
+        "slot-view-no-flip",
+        "src/ppu.rs",
+        "        } else if attr & 0x40 != 0 {\n            (lo, hi)",
+        "        } else if false {\n            (lo, hi)",
+        "caught",
+    ),
+    (
+        "first-tiles-no-attribute",
+        "src/ppu.rs",
+        "                self.at_lo = shifted(self.at_lo, alo, alo);",
+        "                self.at_lo = shifted(self.at_lo, 0, 0);",
+        "caught",
+    ),
+    # Step 22, the APU's quiet clocks by events: the slow channels on the other clocks, an
+    # unheard noise channel's register left still, an unheard pulse's step too, a level kept for another DMC
+    # output, the sample's clock one late.
+    (
+        "apu-events-phase",
+        "src/apu.rs",
+        "        let first = if self.put { 1 } else { 2 };\n        // How often",
+        "        let first = if self.put { 2 } else { 1 };\n        // How often",
+        "caught",
+    ),
+    (
+        "apu-events-noise-still",
+        "src/apu.rs",
+        "            for _ in 0..times {\n                self.noise.shift = self.noise.shifted();\n            }\n",
+        "            let _ = times;\n",
+        "caught",
+    ),
+    (
+        "apu-events-pulse-still",
+        "src/apu.rs",
+        "                pulse.step = (pulse.step + 7 * (times as usize & 7)) & 7;\n",
+        "",
+        "caught",
+    ),
+    (
+        "apu-events-level-stale",
+        "src/apu.rs",
+        "        if self.dmc[at] != dmc {",
+        "        if self.dmc[at] == u8::MAX {",
+        "caught",
+    ),
+    (
+        "apu-events-sample-late",
+        "src/apu.rs",
+        "(phase + least * rate < hz) as u32;",
+        "(phase + least * rate <= hz + rate / 2) as u32;",
+        "caught",
+    ),
+    # Step 23: the DMC's quiet stretch a clock too long, into its next request.
+    (
+        "dmc-quiet-long",
+        "src/apu.rs",
+        "        2 * before + if self.put { 0 } else { 1 }",
+        "        2 * before + if self.put { 1 } else { 2 }",
+        "caught",
+    ),
+    # Step 24, loops that read $2002: vblank's flag changed since the read, a read that clears
+    # the flag taken for one that changes nothing, sprite 0's line one late, overflow at 9 sprites.
+    (
+        "poll-status-since",
+        "src/board.rs",
+        "            if (self.ppu.status ^ self.status_seen) & 0xE0 != 0 {",
+        "            if false {",
+        "caught",
+    ),
+    (
+        "poll-vblank-flag",
+        "src/board.rs",
+        "            if value == self.status_seen && value & 0x80 == 0 {",
+        "            if value == self.status_seen {",
+        "caught",
+    ),
+    (
+        "poll-sprite0-line-late",
+        "src/ppu.rs",
+        "            end = end.min(first.max(sprite0) + 1);",
+        "            end = end.min(first.max(sprite0) + 3);",
+        "caught",
+    ),
+    (
+        "poll-sprite0-this-line",
+        "src/ppu.rs",
+        " || (!hit && self.sprite0_line) {",
+        " {",
+        "caught",
+    ),
+    (
+        "poll-overflow-9",
+        "src/ppu.rs",
+        "                if there >= 8 {",
+        "                if there >= 20 {",
+        "caught",
     ),
 ]
 
