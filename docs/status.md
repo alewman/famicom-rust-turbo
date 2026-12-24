@@ -417,6 +417,35 @@ has not been run.
 | Save states | `scripts/turbo-states.sh` | 62 of 62 (turbo `c28d937`, oracle `be989fb`) |
 | The ladder's 13 tables and turbo's, against the reference's caches, `--observable` | on the Linux machine (observable-contract.md) | 1,124 of 1,124 (turbo `c28d937`, 2026-11-28) |
 
+## MMC3's IRQ seen late: two faults in the bound (2026-12-23)
+
+Turbo runs the PPU late and catches it up when MMC3's IRQ could next come. Twice the time it
+reckoned was too late, so the IRQ was seen late, up to a line in the probes:
+
+- **`8f582bf`, the published main**: the bound was reckoned before the cartridge took a write at
+  $8000-$FFFF, so a latch, reload or enable in mid-screen left the time from before. Fixed in `d6d9d6d`.
+- **`d6d9d6d` to `45598f3`** (never on main): `Ppu::a12_rise_bound` took an 8x8 sprite fetch window as
+  spent after its dot 261, though A12 may have been low until then ($2000 moving the sprites to $1000,
+  or $2001 turning rendering on, inside dots 261-319). Fixed in `e17dc49`.
+
+The targeted cases did not show either (those of `d6d9d6d` were 84 of 84 with the second fault in): test
+ROMs, games and probes write these registers where a programmer would. So the ladder has a rung of 60 random MMC3 programs, writes at any dot, against the
+oracle (`scripts/make_mmc3_random.py`). With the two probes of `e17dc49`:
+
+| Tree | Observably identical, of 62 |
+| --- | ---: |
+| `8f582bf` (main) | 9 |
+| `45598f3` | 29 |
+| `e17dc49` | 62 |
+
+Real games: none known to show it. `8f582bf` is observably identical to the reference on eight
+commercial games that split the screen with this IRQ (*Super Mario Bros. 3*, *Kirby's Adventure*, *Mega
+Man 3* to *6* and others, 1,800 frames each) and on the 136 MMC3 and clone dumps of rung 5 (600 frames
+each). That is what was run; a game that sets the IRQ up in mid-screen could still show it.
+
+Not covered by any rung: these programs with `--features threads`; the clones built on MMC3 with writes
+at random dots (the programs are mapper 4.0); save states taken inside such a window.
+
 ## Inherited from famicom-rust-fast
 
 ### The gate: `scripts/ladder.sh`

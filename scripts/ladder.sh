@@ -15,6 +15,9 @@
 #   rung 3, the reference's test ROM tables, outcome for outcome;
 #   rung 4, AccuracyCoin: 147 of 147 on the reference's 126,984,584 cycles
 #     and 4,264 frames;
+#   turbo's own rung: 60 random MMC3 programs (scripts/make_mmc3_random.py, fixed
+#     seeds) against the oracle, famicom-rust-fast at scripts/oracle.env's commit,
+#     on the observables, within MMC3_RANDOM_LIMIT seconds (default 1200);
 #   save states round-tripping on one dump of every board class, on every
 #   Vs. UniSystem image, and on every PlayChoice-10 image in the cabinet.
 # JOBS (default 4) runs that many boards at a time, under nice.
@@ -116,6 +119,19 @@ coin=$(nice "$BIN/famicom-accuracycoin" "$NES_TEST_ROMS/AccuracyCoin/AccuracyCoi
     "$EXT/accuracycoin-tests.json" --failures | tail -1) || failed=1
 echo "$coin"
 [ "$coin" = "147 of 147 pass; 126984584 CPU cycles, 4264 frames" ] || { echo "rung 4: not the reference's counts"; failed=1; }
+
+step "turbo: random MMC3 programs against the oracle (writes at any dot)"
+# The one rung whose reference is not cached: turbo-gate.sh builds the oracle.
+random_log=$EXT/ladder-mmc3-random.log
+if python3 "$ROOT/scripts/make_mmc3_random.py" "$EXT/mmc3-random" >"$random_log" &&
+    CASES="$EXT/mmc3-random/cases.tsv" JOBS="$JOBS" timeout "${MMC3_RANDOM_LIMIT:-1200}" \
+        nice "$ROOT/scripts/turbo-gate.sh" >"$random_log" 2>&1; then
+    tail -1 "$random_log"
+else
+    echo "rung failed, or over its time:"
+    grep -v ": observably identical" "$random_log" || true
+    failed=1
+fi
 
 step "save states"
 # The dump list in JOBS shares, one famicom-state-roundtrip each.
