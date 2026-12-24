@@ -417,6 +417,9 @@ impl Cartridge for Mmc5 {
         };
         true
     }
+    fn late_low(&self) -> bool {
+        true
+    }
     fn late_still(&self) -> bool {
         self.sound.pulses.iter().all(|pulse| pulse.length == 0) && !self.sound.read_mode
     }

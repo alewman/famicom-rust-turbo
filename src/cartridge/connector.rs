@@ -158,6 +158,16 @@ pub trait Cartridge: crate::state::Snapshot {
     }
     /// Every CPU cycle before the one that ends at `t` is over.
     fn late_until(&mut self, _t: i64) {}
+    /// (Step 31.) How many more cycles to clock, from the last one clocked, until `irq` may
+    /// come on by itself: 1, the next; `i64::MAX`, never as things stand.
+    fn late_irq_in(&self) -> i64 {
+        i64::MAX
+    }
+    /// Whether its registers are at $4020-$5FFF too, it looks for $4014 and the read of the
+    /// NMI vector, and wants the fetches' times: the MMC5. Else only writes at $8000 up count.
+    fn late_low(&self) -> bool {
+        false
+    }
     /// Whether, after an access, the rest may still run late.
     fn late_still(&self) -> bool {
         true
@@ -323,6 +333,34 @@ macro_rules! passive_clocked_sides {
         }
         fn chr_view(&self) -> Option<$crate::cartridge::banked::ChrView> {
             Some(self.$($field)+.chr_view())
+        }
+    };
+}
+
+/// (Turbo, step 31.) A `passive_clocked_board!` whose `m2` looks at nothing but its own
+/// counters may be clocked late, all the cycles at once: before the next write at $8000 up,
+/// and before its IRQ (`late_irq_in`, which the board gives itself).
+#[macro_export]
+macro_rules! late_clock {
+    ($($field:tt)+) => {
+        fn late_begin(&mut self, now: i64) -> bool {
+            self.$($field)+.clocked = now;
+            true
+        }
+        fn late_until(&mut self, t: i64) {
+            let ticks = self.$($field)+.cpu_cycle_ticks;
+            while self.$($field)+.clocked < t - ticks {
+                self.$($field)+.clocked += ticks;
+                let now = self.$($field)+.clocked;
+                self.m2(now);
+            }
+        }
+        fn late_end(&mut self, done: i64) {
+            let ticks = self.$($field)+.cpu_cycle_ticks;
+            self.late_until(done + ticks);
+        }
+        fn irq_quiet_until(&self, _now: i64) -> i64 {
+            i64::MAX
         }
     };
 }

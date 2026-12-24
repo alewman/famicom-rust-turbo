@@ -12,7 +12,7 @@
 use super::banked::{Banked, Mirroring, HORIZONTAL, SCREEN_A, SCREEN_B, VERTICAL};
 use super::connector::Cartridge;
 use super::ines::RomImage;
-use crate::{banked_field, passive_clocked_board};
+use crate::{banked_field, late_clock, passive_clocked_board};
 use ay8910_rust::{Levels, PSG, SUNSOFT_5B};
 
 /// One 5B channel's DAC level (ay8910-rust's `mix()`: 0.0-1.0 a channel) in
@@ -102,6 +102,14 @@ impl Fme7 {
 
 impl Cartridge for Fme7 {
     passive_clocked_board!(b);
+    late_clock!(b);
+    fn late_irq_in(&self) -> i64 {
+        if !self.counting || !self.irq_enabled || self.irq {
+            i64::MAX
+        } else {
+            self.counter as i64 + 1
+        }
+    }
 
     fn counts_m2(&self) -> bool {
         true
@@ -292,6 +300,14 @@ impl Sunsoft3 {
 
 impl Cartridge for Sunsoft3 {
     passive_clocked_board!(b);
+    late_clock!(b);
+    fn late_irq_in(&self) -> i64 {
+        if !self.counting || self.irq {
+            i64::MAX
+        } else {
+            self.counter as i64 + 1
+        }
+    }
 
     fn counts_m2(&self) -> bool {
         true

@@ -106,6 +106,9 @@ pub struct Board {
     prg_end: u32,
     /// (Turbo, step 28.) A late board's run (`Cartridge::late_begin`).
     late: bool,
+    late_low: bool,
+    /// (Step 31.) With `late`: the end of the cycle that may bring its line up by itself.
+    late_irq_at: i64,
     /// (Turbo.) Moved on by every CPU cycle that is more than a read of RAM or of the
     /// PRG copy: a write, any other read, a stall (`idle_loop`).
     pub(crate) marks: u32,
@@ -282,6 +285,8 @@ impl Board {
             prg_pages,
             prg_end: 0,
             late: false,
+            late_low: false,
+            late_irq_at: i64::MAX,
             marks: 0,
             status_seen: 0x80,
             status_polls: 0,
@@ -348,13 +353,19 @@ impl Board {
                 .pads
                 .iter_mut()
                 .all(|pad| pad.as_any_mut().is::<StandardController>());
-        self.late = alone && !passive && !deferrable && self.ppu.cart.late_begin(self.t);
+        // (Step 31: a passive board's own clock too, unless its sound is heard.)
+        self.late = alone
+            && !deferrable
+            && (!passive || (self.counts_m2 && !self.route_audio))
+            && self.ppu.cart.late_begin(self.t);
         self.catch_up = alone && (passive || deferrable || self.late);
-        self.ppu.tell_time = self.late;
+        self.late_low = self.late && self.ppu.cart.late_low();
+        self.ppu.tell_time = self.late_low;
+        self.late_irq_from(self.t);
         if self.late && self.route_audio {
             self.apu.expansion = self.ppu.cart.expansion();
         }
-        self.cart_due = self.catch_up && !passive;
+        self.cart_due = self.catch_up && (!passive || self.late);
         self.ppu_due = if self.catch_up {
             self.next_due()
         } else {
@@ -580,7 +591,7 @@ impl Board {
             // (None: a late board with RAM in a window now.)
             if let Some((_, pages)) = self.ppu.cart.prg_rom_pages() {
                 self.prg_pages = pages;
-                self.prg_end = if self.late { 0xFFFA } else { 0x10000 };
+                self.prg_end = if self.late_low { 0xFFFA } else { 0x10000 };
             }
         }
     }
@@ -624,6 +635,8 @@ impl Board {
         self.prg_end = 0;
         if self.late {
             self.late = false;
+            self.late_low = false;
+            self.late_irq_at = i64::MAX;
             self.ppu.tell_time = false;
             self.ppu.cart.late_end(done);
         }
@@ -684,7 +697,7 @@ impl Board {
                     quiet = quiet.max(self.ppu.a12_rise_bound(rises, min_low));
                 }
             }
-            due.min(quiet)
+            due.min(quiet).min(self.late_irq_at)
         } else {
             due
         }
@@ -833,6 +846,9 @@ impl Board {
     /// M2 falls: the cartridge's cycle count, then /IRQ and /NMI as the CPU samples them.
     #[inline(always)]
     fn end_cycle(&mut self, frame: &mut Frame) {
+        if self.t >= self.late_irq_at {
+            self.late_irq_now();
+        }
         if self.counts_m2 && !self.late {
             let t = self.t;
             self.ppu.cart.m2(t);
@@ -1208,7 +1224,7 @@ impl Board {
         self.internal_bus = value;
         let ppu_register = (0x2000..0x4000).contains(&address);
         // (Step 28: a late board's own registers, and $4014, which it looks for.)
-        let low = self.late && ((0x4020..0x6000).contains(&address) || address == 0x4014);
+        let low = self.late_low && ((0x4020..0x6000).contains(&address) || address == 0x4014);
         let sync = ppu_register || address >= 0x8000 || low;
         if sync {
             self.ppu_join(if ppu_register { 2 } else { 3 });
@@ -1237,7 +1253,9 @@ impl Board {
         } else {
             self.ppu_follow(t);
         }
-        if self.late && sync {
+        // (Of a late board the writes that can matter to it.)
+        let told = self.late && (address >= 0x8000 || (self.late_low && sync));
+        if told {
             self.ppu.cart.late_until(t);
         }
         if address < 0x2000 {
@@ -1251,7 +1269,7 @@ impl Board {
         if address >= 0x4020 {
             self.refresh_prg_pages();
         }
-        if self.late && sync {
+        if told {
             self.late_written(t);
         }
         if address >= 0x8000 {
@@ -1275,11 +1293,33 @@ impl Board {
         self.plain_from_here(frame);
     }
 
+    /// (Turbo, step 31.) `late_irq_at`, a late board clocked up to the cycle that ended at `done`.
+    fn late_irq_from(&mut self, done: i64) {
+        self.late_irq_at = if self.late {
+            done.saturating_add(self.ppu.cart.late_irq_in().saturating_mul(self.cycle_ticks))
+        } else {
+            i64::MAX
+        };
+    }
+
+    /// The cycle that ends now may bring a late board's line up: it is clocked, this cycle
+    /// too, as `m2` comes before the line is looked at.
+    #[inline(never)]
+    fn late_irq_now(&mut self) {
+        let t = self.t;
+        self.ppu_join(3);
+        self.ppu.cart.late_until(t + self.cycle_ticks);
+        self.late_irq_from(t);
+        self.cart_irq_seen = self.ppu.cart.irq();
+        self.ppu_due = self.next_due();
+    }
+
     /// (Turbo, step 28.) After a write a late board has seen: its line, what bounds it, its
     /// sound's level from the next clock on; and one cycle at a time from here, to the end
     /// of the run, if it can no longer run late.
     #[inline(never)]
     fn late_written(&mut self, t: i64) {
+        self.late_irq_from(t - self.cycle_ticks);
         self.cart_irq_seen = self.ppu.cart.irq();
         self.ppu_due = self.next_due();
         if self.route_audio {
@@ -1339,7 +1379,7 @@ impl Board {
             self.data_bus = value;
             return value;
         }
-        if self.late && ((0x4020..0x6000).contains(&address) || address & 0xFFFE == 0xFFFA) {
+        if self.late_low && ((0x4020..0x6000).contains(&address) || address & 0xFFFE == 0xFFFA) {
             // (Step 28: what the fetches did shows here, and reading may change the line.)
             self.ppu_join(4);
             self.ppu.run_to(t);

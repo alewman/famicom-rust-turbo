@@ -721,21 +721,21 @@ FAULTS = [
     (
         "late-status-unsynced",
         "src/board.rs",
-        "        if self.late && ((0x4020..0x6000).contains(&address) || address & 0xFFFE == 0xFFFA) {",
-        "        if self.late && address & 0xFFFE == 0xFFFA {",
+        "        if self.late_low && ((0x4020..0x6000).contains(&address) || address & 0xFFFE == 0xFFFA) {",
+        "        if self.late_low && address & 0xFFFE == 0xFFFA {",
         "caught",
     ),
     (
         "late-vector-from-the-copy",
         "src/board.rs",
-        "                self.prg_end = if self.late { 0xFFFA } else { 0x10000 };",
+        "                self.prg_end = if self.late_low { 0xFFFA } else { 0x10000 };",
         "                self.prg_end = 0x10000;",
         "caught",
     ),
     (
         "late-registers-unsynced",
         "src/board.rs",
-        "        let low = self.late && ((0x4020..0x6000).contains(&address) || address == 0x4014);",
+        "        let low = self.late_low && ((0x4020..0x6000).contains(&address) || address == 0x4014);",
         "        let low = false;",
         "caught",
     ),
@@ -751,6 +751,30 @@ FAULTS = [
         "src/cartridge/mmc5.rs",
         "        self.fetch += fetches;",
         "        self.fetch += fetches - 4;",
+        "caught",
+    ),
+    # Steps 30 and 31, boards with a clock of their own: a VRC's IRQ expected a line late, the sum
+    # taken quietly with a sound chip heard, and the board not clocked before a write. (Cases: the
+    # mapper dumps of rung 5, none in cases-turbo.tsv.)
+    (
+        "late-vrc-irq-a-line-late",
+        "src/cartridge/konami.rs",
+        "            ((self.prescaler as i64 + 341 * (clocks - 1)) + 2)",
+        "            ((self.prescaler as i64 + 341 * clocks) + 2)",
+        "caught",
+    ),
+    (
+        "routed-sound-quiet",
+        "src/board.rs",
+        "        self.apu_quiet_until = if self.catch_up && (!self.route_audio || self.late) {",
+        "        self.apu_quiet_until = if self.catch_up {",
+        "caught",
+    ),
+    (
+        "late-writes-untold",
+        "src/board.rs",
+        "        let told = self.late && (address >= 0x8000 || (self.late_low && sync));",
+        "        let told = self.late && self.late_low;",
         "caught",
     ),
 ]

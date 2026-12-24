@@ -125,6 +125,10 @@ pub struct Banked {
     pub prg_ram_offset: usize,
     pub prg_ram_mask: usize,
     pub battery: bool,
+    /// (Turbo, step 31.) While a clocked board runs late: the end of the last cycle its `m2`
+    /// was called for (`late_clock!`). Not state.
+    #[serde(skip)]
+    pub clocked: i64,
     pub prg_offsets: [usize; 4],
     pub chr_offsets: [usize; 8],
     pub four_screen: bool,
@@ -160,6 +164,7 @@ impl Banked {
             prg_ram_offset: 0,
             prg_ram_mask: ram_size.min(0x2000).wrapping_sub(1),
             battery: board.battery || board.prg_nvram > 0,
+            clocked: 0,
             prg_offsets: [0; 4],
             chr_offsets: [0; 8],
             four_screen,

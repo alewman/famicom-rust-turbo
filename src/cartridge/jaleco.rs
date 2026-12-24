@@ -7,7 +7,7 @@
 use super::banked::{Banked, HORIZONTAL, SCREEN_A, SCREEN_B, VERTICAL};
 use super::connector::Cartridge;
 use super::ines::RomImage;
-use crate::{banked_field, passive_board, passive_clocked_board};
+use crate::{banked_field, late_clock, passive_board, passive_clocked_board};
 
 /// $F001: D3 overrides D2 overrides D1; none set, the counter is 16 bits.
 const COUNTER_MASKS: [(u8, u32); 4] = [(8, 0x000F), (4, 0x00FF), (2, 0x0FFF), (0, 0xFFFF)];
@@ -47,6 +47,14 @@ impl Ss88006 {
 
 impl Cartridge for Ss88006 {
     passive_clocked_board!(b);
+    late_clock!(b);
+    fn late_irq_in(&self) -> i64 {
+        if !self.counting || self.irq {
+            i64::MAX
+        } else {
+            (self.counter & self.mask) as i64 + 1
+        }
+    }
     fn counts_m2(&self) -> bool {
         true
     }

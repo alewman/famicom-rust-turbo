@@ -12,7 +12,7 @@
 use super::banked::{Banked, HORIZONTAL, SCREEN_A, SCREEN_B, VERTICAL};
 use super::connector::Cartridge;
 use super::ines::RomImage;
-use crate::{banked_field, passive_board, passive_clocked_sides};
+use crate::{banked_field, late_clock, passive_board, passive_clocked_sides};
 
 /// Mapper 32: two 8 KiB PRG banks (one movable), the last two fixed; eight 1
 /// KiB CHR banks (INES_Mapper_032.wiki; submapper 1, Major League, one screen).
@@ -344,6 +344,14 @@ impl Cartridge for H3001 {
     h3001_cartridge!(cpu_write, m2);
     // Turbo (step 30).
     passive_clocked_sides!(b);
+    late_clock!(b);
+    fn late_irq_in(&self) -> i64 {
+        if !self.enabled || self.counter == 0 || self.irq {
+            i64::MAX
+        } else {
+            self.counter as i64
+        }
+    }
 }
 
 /// The board for `mapper` if this module builds it.

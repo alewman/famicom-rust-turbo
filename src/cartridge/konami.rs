@@ -25,7 +25,7 @@ use super::banked::{Banked, Mirroring, HORIZONTAL, SCREEN_A, SCREEN_B, VERTICAL}
 use super::connector::{expansion_gain, Cartridge};
 use super::eeprom::Microwire;
 use super::ines::RomImage;
-use crate::{passive_board, passive_clocked_board, passive_clocked_sides};
+use crate::{late_clock, passive_board, passive_clocked_board, passive_clocked_sides};
 
 const ARRANGEMENTS: [Mirroring; 4] = [VERTICAL, HORIZONTAL, SCREEN_A, SCREEN_B];
 
@@ -131,6 +131,16 @@ impl Vrc3 {
 
 impl Cartridge for Vrc3 {
     passive_clocked_board!(b);
+    late_clock!(b);
+    fn late_irq_in(&self) -> i64 {
+        if self.control & 2 == 0 || self.irq {
+            i64::MAX
+        } else if self.control & 4 != 0 {
+            0x100 - (self.counter & 0xFF) as i64
+        } else {
+            0x1_0000 - self.counter as i64
+        }
+    }
     fn counts_m2(&self) -> bool {
         true
     }
@@ -245,6 +255,23 @@ impl VrcIrq {
             self.irq = true;
         } else {
             self.counter += 1;
+        }
+    }
+
+    /// (Turbo, step 31.) How many `m2`s from now bring the line up, as `Cartridge::late_irq_in`:
+    /// the counter's clock that finds it at $FF is number $100 - counter; each comes with the
+    /// cycle, or when the prescaler, 3 down a cycle and 341 up at each, is 0 or below.
+    pub fn quiet_m2(&self) -> i64 {
+        if !self.enabled || self.irq {
+            return i64::MAX;
+        }
+        let clocks = 0x100 - self.counter as i64;
+        if self.cycle_mode {
+            clocks
+        } else {
+            ((self.prescaler as i64 + 341 * (clocks - 1)) + 2)
+                .div_euclid(3)
+                .max(1)
         }
     }
 
@@ -518,6 +545,10 @@ impl Cartridge for Vrc24 {
     // Turbo (step 30): banks and mirroring at $8000-$FFFF; its own reads are at $6000 up to
     // $7FFF.
     passive_clocked_sides!(b);
+    late_clock!(b);
+    fn late_irq_in(&self) -> i64 {
+        self.vrc_irq.quiet_m2()
+    }
 }
 
 // -- VRC6 ------------------------------------------------------------------------
