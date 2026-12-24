@@ -292,6 +292,9 @@ impl Mmc3Like for Mmc3Board {
 
 impl Cartridge for Mmc3Board {
     mmc3_cartridge!(cpu_write, ppu_address);
+    fn ram_writes_pass(&self) -> bool {
+        true
+    }
     // Turbo: the A12 filter works from the fetches' own times, the banks change
     // only on writes at $8000-$FFFF, and the CPU side sees the counter only
     // through irq().

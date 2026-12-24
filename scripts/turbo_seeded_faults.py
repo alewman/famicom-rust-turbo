@@ -13,6 +13,8 @@ One more is not a fault: a change to state nobody can see (a status bit no read
 returns). It must PASS the observable gate (and would fail a full-trace one):
 the room turbo is allowed.
 
+A sixth field: "threads", judged with the worker on; "tests", judged by tests/waiting_loops.rs.
+
     python3 scripts/turbo_seeded_faults.py [--jobs N] [--only NAME]
 
 NES_TEST_ROMS as famicom-lockstep takes it. Run scripts/turbo-gate.sh first: it
@@ -339,13 +341,6 @@ FAULTS = [
         "caught",
     ),
     (
-        "loop-register-read-unmarked",
-        "src/board.rs",
-        "        if stalled || !(address < 0x2000 || (address >= 0x8000 && self.prg_direct) || status) {",
-        "        if stalled {",
-        "caught",
-    ),
-    (
         "loop-past-due",
         "src/board.rs",
         "        let mut last = self.apu_quiet_until.min(self.ppu_due - 1).min(end);",
@@ -623,8 +618,9 @@ FAULTS = [
         "        2 * before + if self.put { 1 } else { 2 }",
         "caught",
     ),
-    # Step 24, loops that read $2002: vblank's flag changed since the read, a read that clears
-    # the flag taken for one that changes nothing, sprite 0's line one late, overflow at 9 sprites.
+    # Step 24, loops that read $2002: vblank's flag changed since the read, a line with sprite 0
+    # on it not looked at. (A read that clears vblank's flag taken for one that changes nothing
+    # is an equivalent mutant: the flag cannot be read set twice running.)
     (
         "poll-status-since",
         "src/board.rs",
@@ -633,31 +629,10 @@ FAULTS = [
         "caught",
     ),
     (
-        "poll-vblank-flag",
-        "src/board.rs",
-        "            if value == self.status_seen && value & 0x80 == 0 {",
-        "            if value == self.status_seen {",
-        "caught",
-    ),
-    (
-        "poll-sprite0-line-late",
-        "src/ppu.rs",
-        "            end = end.min(first.max(sprite0) + 1);",
-        "            end = end.min(first.max(sprite0) + 3);",
-        "caught",
-    ),
-    (
         "poll-sprite0-this-line",
         "src/ppu.rs",
         " || (!hit && self.sprite0_line) {",
         " {",
-        "caught",
-    ),
-    (
-        "poll-overflow-9",
-        "src/ppu.rs",
-        "                if there >= 8 {",
-        "                if there >= 20 {",
         "caught",
     ),
     # Step 25, a $2007 write's delayed effects made at once: with an event of its own still
@@ -682,6 +657,56 @@ FAULTS = [
         "            || self.time + (DELAY_2007_INCREMENT + 2) * self.dot_ticks >= until\n            || self.rendering_now()\n",
         "            || self.time + (DELAY_2007_INCREMENT + 2) * self.dot_ticks >= until\n",
         "caught",
+    ),
+    # Step 26, `plain_until`: past the PPU's event, a plain write not marked for the waiting loops.
+    (
+        "plain-past-due",
+        "src/board.rs",
+        "            let until = self.apu_quiet_until.min(self.ppu_due - 1);",
+        "            let until = self.apu_quiet_until.min(self.ppu_due + 40);",
+        "caught",
+    ),
+    (
+        "plain-write-unmarked",
+        "src/board.rs",
+        "self.ram_writes_pass {\n            self.marks = self.marks.wrapping_add(1);",
+        "self.ram_writes_pass {",
+        "caught",
+    ),
+    # What no game in the tables does, so caught by our own small programs (tests/waiting_loops.rs,
+    # "tests"): a loop that reads $2007 or $4016, sprite 0's line one late, overflow with 8
+    # sprites on the line, a $2007 write in the instruction a frame ends in.
+    (
+        "loop-register-read-unmarked",
+        "src/board.rs",
+        "(address >= 0x8000 && self.prg_direct) || status) {\n            self.marks",
+        "(address >= 0x8000 && self.prg_direct) || status || true) {\n            self.marks",
+        "caught",
+        "tests",
+    ),
+    (
+        "poll-sprite0-line-late",
+        "src/ppu.rs",
+        "            end = end.min(first.max(sprite0) + 1);",
+        "            end = end.min(first.max(sprite0) + 2);",
+        "caught",
+        "tests",
+    ),
+    (
+        "poll-overflow-9",
+        "src/ppu.rs",
+        "                if there >= 8 {",
+        "                if there >= 9 {",
+        "caught",
+        "tests",
+    ),
+    (
+        "write-2007-frame-end",
+        "src/board.rs",
+        "                || self.ppu.frame >= self.run_frame\n",
+        "",
+        "caught",
+        "tests",
     ),
 ]
 
@@ -725,6 +750,18 @@ def main() -> int:
             print(f"{name}: the text to change occurs {source.count(text)} times in {file}")
             return 2
         path.write_text(source.replace(text, replacement), encoding="utf-8", newline="")
+        if features == "tests":
+            # Judged by the crate's own test programs, not by the case table.
+            test = run(["cargo", "test", "-q", "--release", "--test", "waiting_loops",
+                        "--manifest-path", str(work / "Cargo.toml"), "--target-dir", str(target)])
+            if "could not compile" in test.stderr:
+                print(f"{name}: build failed\n{test.stderr[-2000:]}")
+                return 2
+            outcome = "caught" if test.returncode != 0 else "passes"
+            verdict = "ok" if outcome == expected else "WRONG"
+            results.append((name, expected, outcome, 0, "-", verdict))
+            print(f"{name}: {outcome} by tests/waiting_loops.rs, expected {expected}: {verdict}", flush=True)
+            continue
         build = run(["cargo", "build", "-q", "--release", "--bin", "famicom-trace",
                      "--manifest-path", str(work / "Cargo.toml"), "--target-dir", str(target)]
                     + (["--features", features] if features else []))

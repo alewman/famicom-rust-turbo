@@ -49,6 +49,9 @@ impl Cartridge for UxRom {
     banked_field!(b);
     // Turbo: only `cpu_write` (at $8000-$FFFF, and AxROM's outer bank at
     // $5000-$5FFF, PRG only) is its own; the PPU side is Banked's lookups.
+    fn ram_writes_pass(&self) -> bool {
+        true
+    }
     fn ppu_passive(&self) -> bool {
         true
     }
@@ -99,6 +102,9 @@ impl Cartridge for CnRom {
     banked_field!(b);
     // Turbo: only `cpu_write` (at $8000-$FFFF, and AxROM's outer bank at
     // $5000-$5FFF, PRG only) is its own; the PPU side is Banked's lookups.
+    fn ram_writes_pass(&self) -> bool {
+        true
+    }
     fn ppu_passive(&self) -> bool {
         true
     }
@@ -179,6 +185,9 @@ impl Cartridge for AxRom {
     banked_field!(b);
     // Turbo: only `cpu_write` (at $8000-$FFFF, and AxROM's outer bank at
     // $5000-$5FFF, PRG only) is its own; the PPU side is Banked's lookups.
+    fn ram_writes_pass(&self) -> bool {
+        true
+    }
     fn ppu_passive(&self) -> bool {
         true
     }

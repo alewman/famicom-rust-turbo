@@ -222,7 +222,7 @@ impl System {
     /// One instruction, interrupt entry or reset sequence; returns CPU cycles, DMA included.
     pub fn step(&mut self) -> i64 {
         let before = self.cpu.bus.t;
-        self.cpu.bus.begin_catch_up(i64::MIN);
+        self.cpu.bus.begin_catch_up(i64::MIN, 0);
         self.cpu_step();
         self.cpu.bus.end_catch_up();
         self.instructions += 1;
@@ -233,7 +233,7 @@ impl System {
     pub fn run_cycles(&mut self, cycles: i64) {
         let end = self.cpu.bus.t + cycles * self.cpu.bus.cycle_ticks;
         self.idle = Default::default();
-        self.cpu.bus.begin_catch_up(end);
+        self.cpu.bus.begin_catch_up(end, u64::MAX);
         while self.cpu.bus.t < end {
             self.idle_step(end, u64::MAX);
         }
@@ -303,7 +303,7 @@ impl System {
         // (Ppu::next_due), so this loop stops on the instruction it always did;
         // it reads the board's copy (docs/multicore-design.md).
         self.idle = Default::default();
-        self.cpu.bus.begin_catch_up(i64::MAX);
+        self.cpu.bus.begin_catch_up(i64::MAX, target);
         while self.cpu.bus.frame() < target {
             // The frame count changes only at ppu_due, where idle_jump stops.
             self.idle_step(i64::MAX, target);
@@ -321,7 +321,7 @@ impl System {
         let end = self.cpu.bus.t + max_cycles * self.cpu.bus.cycle_ticks;
         while self.cpu.bus.t < end {
             // Turbo: caught up before `done` looks at the system.
-            self.cpu.bus.begin_catch_up(i64::MIN);
+            self.cpu.bus.begin_catch_up(i64::MIN, 0);
             for _ in 0..check_every {
                 self.cpu_step();
             }

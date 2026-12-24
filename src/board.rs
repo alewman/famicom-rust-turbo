@@ -109,8 +109,13 @@ pub struct Board {
     /// (Turbo, step 24.) What $2002 gave last, and how often it gave the same again.
     status_seen: u8,
     pub(crate) status_polls: u32,
-    /// (Turbo, step 25.) `begin_catch_up`'s `end`.
+    /// (Turbo, step 26.) `plain_from_here`; and whether the cartridge does nothing at all
+    /// on a write below $2000 (`Cartridge::ram_writes_pass`).
+    plain_until: i64,
+    ram_writes_pass: bool,
+    /// (Turbo, step 25.) `begin_catch_up`'s `end` and `frame`.
     run_end: i64,
+    run_frame: u64,
     /// (Turbo.) The PPU's NMI output and frame count as of the last time this
     /// side ran or touched the PPU (`ppu_seen`); they change only then, and the
     /// CPU side reads these, never the PPU's own (docs/multicore-design.md).
@@ -275,7 +280,10 @@ impl Board {
             marks: 0,
             status_seen: 0x80,
             status_polls: 0,
+            plain_until: i64::MIN,
+            ram_writes_pass: false,
             run_end: i64::MIN,
+            run_frame: 0,
             ppu_nmi: false,
             ppu_frame: 0,
             #[cfg(feature = "threads")]
@@ -322,10 +330,10 @@ impl Board {
     /// Vs. mainboard and no disk-change observer. Otherwise nothing changes: the
     /// PPU runs to every cycle as inherited.
     ///
-    /// `end`: a time the run surely goes past by a whole instruction, unless the next PPU
-    /// event ends it; `i64::MIN` when it may stop at any instruction.
-    pub fn begin_catch_up(&mut self, end: i64) {
-        self.run_end = end;
+    /// The run goes on for another whole instruction while the time is before `end` and the
+    /// PPU's frame count before `frame` (`i64::MIN`: it may stop at any).
+    pub fn begin_catch_up(&mut self, end: i64, frame: u64) {
+        (self.run_end, self.run_frame) = (end, frame);
         let passive = self.ppu.cart.ppu_passive();
         self.catch_up = (passive || self.ppu.cart.ppu_deferrable())
             && self.expansion.is_none()
@@ -356,6 +364,9 @@ impl Board {
         let t = self.t;
         self.apu_reschedule(t);
         self.plain = self.catch_up && !self.counts_m2 && !self.snoop_reads && !self.route_audio;
+        // The first cycle finds out.
+        self.plain_until = i64::MIN;
+        self.ram_writes_pass = self.ppu.cart.ram_writes_pass();
         #[cfg(feature = "threads")]
         {
             // A deferrable board's fetches touch the cartridge (MMC3: its A12 filter
@@ -579,6 +590,7 @@ impl Board {
             self.threads_on = false;
         }
         self.plain = false;
+        self.plain_until = i64::MIN;
         self.apu_flush();
         self.apu_quiet_until = i64::MIN;
         let t = self.t;
@@ -835,26 +847,9 @@ impl Board {
         // quiet APU clock counted and the phase flipped, no strobe or output enable
         // pending, `ppu_follow` with the PPU not due (and, threaded, no publish due),
         // the read, `end_cycle`, the bus log; no disk observer (catch-up).
+        // (Step 26: all of that is `plain_until`.)
         let t = self.t + self.cycle_ticks;
-        #[cfg(feature = "threads")]
-        let publish = self.threads_on && t >= self.publish_at;
-        #[cfg(not(feature = "threads"))]
-        let publish = false;
-        #[cfg(feature = "ablation")]
-        let skip = crate::ablation::SKIP_APU.load(std::sync::atomic::Ordering::Relaxed);
-        #[cfg(not(feature = "ablation"))]
-        let skip = false;
-        if self.plain
-            && t <= self.apu_quiet_until
-            && t < self.ppu_due
-            && !publish
-            && !skip
-            && !self.apu_dmc_abort
-            && !self.apu_dmc_request
-            && self.oam_dma_page.is_none()
-            && !frame.dma_stalled
-            && self.strobe.is_none()
-            && self.pad_oe < 0
+        if t <= self.plain_until
             && (address < 0x2000 || (address >= 0x8000 && self.prg_direct))
         {
             self.opcode_read = false;
@@ -869,7 +864,6 @@ impl Board {
             };
             self.data_bus = value;
             self.internal_bus = value;
-            self.end_cycle(frame);
             if let Some(log) = self.bus_log.as_mut() {
                 log.push(pack_cycle(false, address, value, t));
             }
@@ -1078,6 +1072,33 @@ impl Board {
         n as u64
     }
 
+    /// (Turbo, step 26.) The time up to which every cycle that reads RAM or the PRG copy, or
+    /// writes RAM on a board that lets it by, is plain: it moves the time, the APU's count
+    /// and phase, and the buses, and nothing else is asked for or due. Worked out at the
+    /// end of a cycle that was not plain, the only kind that changes what it looks at:
+    /// a DMA, an abort, a strobe, an output enable, a stall, the APU's quiet window, the
+    /// PPU's next event, the interrupt lines (as the CPU last saw them, so `end_cycle`
+    /// does nothing) and, threaded, the next publish.
+    #[inline(always)]
+    fn plain_from_here(&mut self, frame: &Frame) {
+        #[cfg(feature = "ablation")]
+        let skip = crate::ablation::SKIP_APU.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(feature = "ablation"))]
+        let skip = false;
+        self.plain_until = if self.idle_quiet(frame) && self.idle_lines() && !skip {
+            let until = self.apu_quiet_until.min(self.ppu_due - 1);
+            #[cfg(feature = "threads")]
+            let until = if self.threads_on {
+                until.min(self.publish_at - 1)
+            } else {
+                until
+            };
+            until
+        } else {
+            i64::MIN
+        };
+    }
+
     /// `read_byte` for every cycle that is not plain.
     #[inline(never)]
     fn read_byte_general(&mut self, address: u16, frame: &mut Frame) -> u8 {
@@ -1128,10 +1149,33 @@ impl Board {
             auto.observe(self, false, address, value);
             self.auto_disk = Some(auto);
         }
+        self.plain_from_here(frame);
         value
     }
 
+    #[inline]
     pub fn write_byte(&mut self, address: u16, value: u8, frame: &mut Frame) {
+        // Turbo (step 26): a plain write of RAM, as the path below does it then: no abort,
+        // the quiet clock counted, the PPU not due, the cartridge not told (it lets writes
+        // of RAM by, `ram_writes_pass`), the lines as they were.
+        let t = self.t + self.cycle_ticks;
+        if t <= self.plain_until && address < 0x2000 && self.ram_writes_pass {
+            self.marks = self.marks.wrapping_add(1);
+            self.t = t;
+            self.apu_pending += 1;
+            self.put = !self.put;
+            self.data_bus = value;
+            self.internal_bus = value;
+            self.ram[address as usize & 0x7FF] = value;
+            if let Some(log) = self.bus_log.as_mut() {
+                log.push(pack_cycle(true, address, value, t));
+            }
+            return;
+        }
+        self.write_byte_general(address, value, frame)
+    }
+
+    fn write_byte_general(&mut self, address: u16, value: u8, frame: &mut Frame) {
         self.apu_dmc_abort = false;
         self.marks = self.marks.wrapping_add(1);
         let t = self.begin_cycle(address, false);
@@ -1147,7 +1191,9 @@ impl Board {
             let access = t + self.ppu_access - self.ppu.write_lead(register);
             self.ppu.run_to(access);
             let phase = self.ppu.time - access;
+            // (A frame that began inside this instruction may have ended the run.)
             if register != 7
+                || self.ppu.frame >= self.run_frame
                 || !self
                     .ppu
                     .write_2007_settled(value, self.ppu_due.min(self.run_end))
@@ -1193,6 +1239,7 @@ impl Board {
             auto.observe(self, true, address, value);
             self.auto_disk = Some(auto);
         }
+        self.plain_from_here(frame);
     }
 
     /// The access of one read cycle: decode, drive, update open bus.

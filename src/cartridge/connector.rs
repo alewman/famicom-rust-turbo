@@ -146,6 +146,11 @@ pub trait Cartridge: crate::state::Snapshot {
             b.base_cpu_write(address, value, t);
         }
     }
+    /// (Turbo.) `cpu_write` at an address below $2000 does nothing here, not even note its
+    /// time (MMC1 does): the board need not call it. False unless a board is checked.
+    fn ram_writes_pass(&self) -> bool {
+        false
+    }
     fn read_data(&mut self, address: u16, value: u8, t: i64) {}
     fn m2_gap(&mut self, t: i64) {}
     fn m2(&mut self, t: i64) {}
