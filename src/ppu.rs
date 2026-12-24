@@ -729,6 +729,23 @@ impl Ppu {
                 dot += 8;
                 continue;
             }
+            // Turbo (step 21): slot 0 after its first dot, which does more; and the
+            // next line's first two tiles after theirs, which has the first latch.
+            if dot == 258 && last >= 264 && self.slot_through_view() {
+                self.slot_fetches(line, 0, self.time);
+                self.dot = 264;
+                dot = 265;
+                continue;
+            }
+            if dot == 322
+                && last >= 336
+                && self.fetches_through_view()
+                && (!self.watch || (self.a12_level == Some(0) && self.ctrl & 0x10 == 0))
+            {
+                self.first_tiles();
+                dot = 337;
+                continue;
+            }
             self.time += ticks;
             self.dot = dot;
             if dot == DOTS - 3 {
@@ -750,6 +767,22 @@ impl Ppu {
         let start = self.time;
         let at = |phase: i64| start + (phase + 1) * ticks;
         let slot = ((first - 257) >> 3) as usize;
+        if self.slot_through_view() {
+            self.time = at(0);
+            self.oam_addr = 0;
+            if !self.oam2_frozen {
+                self.oam2_fetch += 1;
+            }
+            self.fetch_y = self.oam2[self.oam2_fetch & 31];
+            self.garbage = 0x2000 | (self.v & 0x0FFF);
+            if self.watch {
+                let g = self.garbage;
+                self.ale(g);
+            }
+            self.slot_fetches(line, slot, at(0));
+            self.dot = first + 7;
+            return;
+        }
         let watch = self.watch;
         let advance = if self.oam2_frozen { 0 } else { 1 };
         let v = self.v;
@@ -810,6 +843,112 @@ impl Ppu {
         // From phase 3 on, the bus holds secondary OAM at the (now still) index.
         self.oam_bus = self.oam2[self.oam2_fetch & 31];
         self.dot = first + 7;
+    }
+
+    /// (Turbo, step 21.) Whether rendering's fetches are plain look-ups now: through the
+    /// view, the nametables in CIRAM, no octal address or buffer refill waiting for the
+    /// next one (both come only from register accesses).
+    #[inline(always)]
+    fn fetches_through_view(&self) -> bool {
+        self.octal.is_none()
+            && !self.refill_from_fetch
+            && self
+                .chr_view
+                .as_ref()
+                .is_some_and(|view| view.ciram_nametables())
+    }
+
+    /// (Turbo, step 21.) Whether `slot_fetches` may do a sprite slot: and nobody watches
+    /// the address latches, or only for A12's changes.
+    #[inline(always)]
+    fn slot_through_view(&self) -> bool {
+        self.fetches_through_view() && (!self.watch || self.a12_level.is_some())
+    }
+
+    /// (Turbo, step 21.) Phases 1-7 of sprite slot `slot` of a visible line, as
+    /// `sprite_fetch` does them (see `sprite_slot`), phase 0 done at `start`. Of the four
+    /// fetches only the first is seen again but in what the last leaves (the bus); of
+    /// the address latches, those of phases 2 and 6 have A12 as the ones before them,
+    /// and only its change counts here. Leaves `time` at phase 7.
+    #[inline(always)]
+    fn slot_fetches(&mut self, line: i32, slot: usize, start: i64) {
+        let Some(view) = self.chr_view else {
+            unreachable!("slot_through_view tested it");
+        };
+        let ticks = self.dot_ticks;
+        let v = self.v;
+        self.oam_addr = 0;
+        let advance = if self.oam2_frozen { 0 } else { 1 };
+        let index = self.oam2_fetch;
+        self.fetch_tile = self.oam2[(index + advance) & 31];
+        let garbage = (0x2000 | (v & 0x0F00)) | (self.garbage & 0xFF);
+        let a10 = view.ciram_a10(garbage).unwrap_or(0) as usize;
+        self.nt_latch = self.ciram[((a10 << 10) | (garbage as usize & 0x3FF)) & 0x7FF];
+        let attr = self.oam2[(index + 2 * advance) & 31];
+        self.fetch_attr = attr;
+        self.oam2_fetch = index + 3 * advance;
+        let x = self.oam2[self.oam2_fetch & 31];
+        let pattern = self.sprite_pattern(line, self.fetch_y);
+        if self.watch {
+            self.time = start + 4 * ticks;
+            self.ale(pattern);
+        }
+        let (mut lo, mut hi) = view.pattern_pair(pattern);
+        self.bus_data = hi;
+        if slot >= self.sprite_count {
+            (lo, hi) = (0, 0);
+        } else if attr & 0x40 != 0 {
+            (lo, hi) = (REVERSE[lo as usize], REVERSE[hi as usize]);
+        }
+        let lane = &mut self.lanes[slot];
+        let now = start + 3 * ticks;
+        if lane.zero > now {
+            lane.zero = now + x as i64 * ticks;
+        }
+        (lane.x, lane.attr, lane.lo, lane.hi) = (x, attr, lo, hi);
+        self.oam_bus = x;
+        self.time = start + 7 * ticks;
+    }
+
+    /// (Turbo, step 21.) Dots 322-336 of a visible line, as `render` does them one by
+    /// one: the next line's first two tiles, the first one's address latched at dot 321.
+    /// The shifters shift 7 times, once more at dot 329 and take the first tile's latches
+    /// there, then 7 times more: S becomes R << 7, R = ((S << 8) & 0xFF00) | L, with 1s
+    /// or the attribute's bits shifted in below. All the address latches have A12 low,
+    /// as the one before them (the caller tested it).
+    fn first_tiles(&mut self) {
+        let Some(view) = self.chr_view else {
+            unreachable!("the caller tested it");
+        };
+        for tile in 0..2 {
+            if tile == 1 {
+                let fill = |set: bool| if set { 0xFFu16 } else { 0 };
+                let at = self.at_latch;
+                let (alo, ahi) = (fill(at & 1 != 0), fill(at & 2 != 0));
+                let shifted =
+                    |s: u16, latch: u16, low: u16| (((s << 8) | latch) << 7) | (low & 0x7F);
+                self.bg_lo = shifted(self.bg_lo, self.lo_latch as u16, 0);
+                self.bg_hi = shifted(self.bg_hi, self.hi_latch as u16, 0x7F);
+                self.at_lo = shifted(self.at_lo, alo, alo);
+                self.at_hi = shifted(self.at_hi, ahi, ahi);
+            }
+            let v = self.v;
+            let page = (view.ciram_a10(0x2000 | (v & 0x0FFF)).unwrap_or(0) as usize) << 10;
+            self.nt_latch = self.ciram[(page | (v as usize & 0x3FF)) & 0x7FF];
+            self.at_byte =
+                self.ciram[(page | (Self::attribute_address(v) as usize & 0x3FF)) & 0x7FF];
+            (self.lo_latch, self.hi_latch) = view.pattern_pair(self.bg_pattern(v));
+            self.at_latch = (self.at_byte >> (((v >> 4) & 4) | (v & 2))) & 3;
+            self.v = if v & 0x1F == 31 {
+                (v & !0x1F) ^ 0x0400
+            } else {
+                v + 1
+            };
+        }
+        self.bus_data = self.hi_latch;
+        self.oam_bus = self.oam2[self.oam2_fetch & 31];
+        self.time += 15 * self.dot_ticks;
+        self.dot = 336;
     }
 
     /// Fork: dot_work's work on a dot `pixel_dot_ready` passed.
