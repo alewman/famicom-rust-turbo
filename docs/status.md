@@ -466,6 +466,81 @@ each). That is what was run; a game that sets the IRQ up in mid-screen could sti
 Not covered by any rung: these programs with `--features threads`; the clones built on MMC3 with writes
 at random dots (the programs are mapper 4.0); save states taken inside such a window.
 
+### Steps 17 to 32: what the New 3DS showed (2026-12-24, branch `speed-2026-12-24`, local)
+
+Each step was timed on the console within minutes of its build (TurnAround), so each is here for
+what it does there. The three that mattered most were not where the profile of the desktop pointed:
+the APU, and two places that waited or went dot by dot for nothing.
+
+| Step | What | Why it is the same |
+| --- | --- | --- |
+| 17 | Any short loop that only reads RAM or PRG runs in bulk (`Board::idle_loop`) | a round that ends as it began, and wrote nothing, repeats until something outside the CPU is seen |
+| 18 | A line's whole tiles in one loop (`Ppu::tiles_run`) | the shifters as three tiles in a row, one nibble a pixel; the conditions hold for the whole span |
+| 19, 20 | 32-bit divisions for near times; an MMC3 A12 fall divides only the time since the last | the ARM11 divides in software, 64 bits dearest |
+| 21 | Sprite slots 0-7 and the next line's first two tiles through the CHR view | as step 16's tiles: plain look-ups, A12's changes sent at their dots |
+| 22 | The APU's quiet clocks from event to event; levels met before looked up (`Mixer`) | nothing else moves between a timer firing and a sample falling due; the level depends on four outputs |
+| 23 | Quiet too while the DMC plays the bits it has | its next request is known to the clock |
+| 24 | Waiting loops that read $2002 (`Ppu::status_steady_until`) | sprite 0 is hit no earlier than the line after the first one in its range; overflow needs a line with 8 sprites |
+| 25 | A $2007 write with nothing drawn takes effect at once | nothing can look in the 5 dots between, nor does the run end in them |
+| 26 | One time for all the questions of a plain cycle (`plain_until`); plain writes of RAM | what it is made from changes only in a cycle that is not plain |
+| 27 | Catch-up for MMC2, MMC4, BNROM, GxROM, UN1ROM, UNROM 180, CPROM, Color Dreams, Camerica, Namco 108 | each read for it: only writes at $8000 up change what a fetch gives; the MMC2's latches are the fetches' own |
+| 28, 29 | The MMC5 told the time of its fetches; then a view for whole tiles | its idle count, frame, scanline and IRQ follow from the fetches' times; accesses that show them wait for the PPU |
+| 30 | Catch-up for VRC1, 2, 3, 4, 6, 7, FME-7, Sunsoft-3 and 4, G101, H3001, TAM-S1, SS88006, JF-16, JF-17, TC0190, Namco 175/340 | the PPU side is look-ups; the IRQ counter and the sound stay on every M2 |
+| 31 | Those IRQ counters (not a sound chip that is heard) clocked late | the counter says when it will come |
+| 32 | Whole tiles with the MMC3's background at $1000, and through the MMC2's view | a rise 4 dots after a fall is never counted; the view holds up to a tile $FD or $FE |
+
+Not taken: boards that bank through registers below $8000 (Bandai's FCG, Taito's X1-005 and
+X1-017, JF-11, JF-13, NINA-001), where the PPU is not brought up to date first; Namco 163.
+
+**New 3DS, milliseconds a frame** (famicom-3ds `bench`, 900 frames with input, the PPU worker on; the
+check of every picture and sample is the same in every column; repeats agree to about 1 %):
+
+| Game | `32a3877` | 17 | 18, 19 | 20, 21 | 22 | 23 | 24 | 26 | Frames/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Super Mario Bros. | 13.21 | 13.39 | 11.51 | 10.69 | 10.16 | 9.98 | 8.28 | 7.49 | 76 to 134 |
+| Super Mario Bros. 3 | 16.91 | 15.54 | 13.59 | 12.60 | 11.88 | 9.41 | 9.25 | 8.56 | 59 to 117 |
+| Mega Man 2 | 17.89 | 14.35 | 12.60 | 12.09 | 8.73 | 8.71 | 8.53 | 8.08 | 56 to 124 |
+| Kirby's Adventure | 19.12 | 19.41 | 18.11 | 17.36 | 16.65 | 10.04 | 9.82 | 8.71 | 52 to 115 |
+| Gradius | 23.11 | 23.12 | 21.96 | 21.90 | 19.26 | 19.15 | 7.69 | 7.10 | 43 to 141 |
+| Contra | 13.92 | 14.03 | 13.25 | 12.07 | 11.34 | 10.98 | 10.78 | 7.84 | 72 to 128 |
+
+The builds after step 26 are 1 to 8 % slower on these six (more code; none of them uses it). On **one
+thread** they go from 19.0, 27.7, 27.6, 29.9, 27.9 and 23.3 ms to 12.1, 13.0, 12.6, 14.5, 11.5 and 17.3
+(`ef70fac`, step 24). Step 25 is for loading screens: in the player the longest frames of the six go from
+29-38 ms to 18-21 (Kirby's first three frames apart). Castlevania III goes from 108 ms a frame to 24 with
+step 28 and 14.6 with 29 in the player; Punch-Out!! from 89 to 15.
+
+Wrong turns worth remembering. Step 17's first form was exact, passed every gate and never fired on loops
+that end in a branch (the poll a taken branch leaves behind read as a pending request): it only cost time,
+which the console showed and a count explained. Comparing every register on every short jump cost Contra
+6 %; the program counter and one count first, under 1 %. Step 24's first form was wrong: vblank had begun
+between the read and the decision; 81 of the 87 cases caught it. Step 25's too: a frame that begins inside
+the writing instruction ends the run behind it, and a state saved there had the effect already; the tables
+did not catch that, a comparison of registers and states at every frame did.
+
+A review of `f643806` found two more, both mended in `61b5255`. A loop that polls $2002 in bulk could be
+left by an IRQ at the end of the APU's quiet window with the latch's upper bits as old as the bulk was long
+(a state that differs, and much later a read of $2000 that can). And the MMC5, run late, took a $2007 write
+below $2000 for a read. The unit tests could not show the second: they compared with single steps, which run
+a board late too. They compare with every cycle run as inherited now (`Board::every_cycle`).
+
+Gate of `61b5255` on the gaming PC, 2026-12-24 (each table on one thread and on two, but the last three rows):
+
+| Gate | Count |
+| --- | --- |
+| `turbo-gate.sh` | 87 of 87 |
+| Games that wait; Super Mario Bros. and 3 played | 13 of 13; 2 of 2 |
+| The 13 tables | 1,054 of 1,054 |
+| `turbo-states.sh` | 78 of 78 equal and interchangeable |
+| The ladder, AccuracyCoin in it | green; 147 of 147 |
+| Seeded faults | 97 of 97 caught: 84 run on `f643806`, 6 on `9684c28`, 7 on `61b5255` |
+
+Beside it, against `32a3877` on Windows: 76 games of 2,400 frames alike in every bus cycle, picture, sample,
+register and state, and their states at 1,500 odd stops each, on one thread and two. Of the 94 faults first run
+on `f643806` ten passed unseen: three sat in code the cases no longer reach and were moved, six had no program
+that saw them and have a unit test each, and one is taken out: that nothing else is pending when a $2007 write
+is settled at once is in the code, untested.
+
 ## Inherited from famicom-rust-fast
 
 ### The gate: `scripts/ladder.sh`
