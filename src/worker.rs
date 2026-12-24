@@ -26,9 +26,14 @@ use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+/// The worker is at rest: only the worker says so (from STOPPING), and only then
+/// may the CPU thread begin another run.
 const IDLE: u32 = 0;
 const ACTIVE: u32 = 1;
 const QUIT: u32 = 2;
+/// The CPU thread has ended the run; the worker may still be on its last look
+/// round it, holding values it read there.
+const STOPPING: u32 = 3;
 
 struct Shared {
     state: AtomicU32,
@@ -237,7 +242,16 @@ impl PpuWorker {
 
     /// Start a run: the worker may run `ppu` from now on, to published targets.
     /// The PPU must not move until [`PpuWorker::stop`].
+    ///
+    /// First the worker must have left the last run (STOPPING to IDLE). Without
+    /// that, a worker held up between its reads of `apu_target` and `apu_claimed`
+    /// took the last run's target with this run's zeroed claim, and ran that many
+    /// clocks on the APU beside the CPU thread (2026-12-23: sound and the cycle
+    /// count wrong, the sample buffer freed under the other thread).
     pub fn start(&mut self, ppu: &mut Ppu, apu: &mut Apu) {
+        while self.shared.state.load(Ordering::Acquire) != IDLE {
+            std::hint::spin_loop();
+        }
         self.base = ppu.time;
         *self.shared.base.lock().unwrap() = self.base;
         self.published = 0;
@@ -428,11 +442,11 @@ impl PpuWorker {
         stats
     }
 
-    /// End a run: joined, and the worker idle (parked).
+    /// End a run: joined, and the worker told to rest (`start` waits until it does).
     pub fn stop(&mut self) {
         self.join(9, None, None);
         self.join_apu();
-        self.shared.state.store(IDLE, Ordering::Release);
+        self.shared.state.store(STOPPING, Ordering::Release);
         self.shared
             .ppu
             .store(std::ptr::null_mut(), Ordering::Relaxed);
@@ -470,6 +484,16 @@ fn run(shared: Arc<Shared>) {
     loop {
         match shared.state.load(Ordering::Acquire) {
             QUIT => return,
+            STOPPING => {
+                // Nothing read in the last run is used after this. (A compare and
+                // swap: QUIT may have come meanwhile.)
+                let _ = shared.state.compare_exchange(
+                    STOPPING,
+                    IDLE,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            }
             ACTIVE => {
                 idle_since = None;
                 let now = shared.epoch.load(Ordering::Acquire);
