@@ -327,6 +327,60 @@ FAULTS = [
         "caught",
         "threads",
     ),
+    # Any waiting loop's rounds in bulk (Board::idle_loop): a round that writes taken
+    # for one that does not, a read of a register too, a round past the PPU's next event
+    # or the APU's quiet window, the phase of an odd round, the registers not compared, and
+    # threaded, the clocks handed to the worker at a publish counted twice.
+    (
+        "loop-write-unmarked",
+        "src/board.rs",
+        "        self.marks = self.marks.wrapping_add(1);\n        let t = self.begin_cycle(address, false);",
+        "        let t = self.begin_cycle(address, false);",
+        "caught",
+    ),
+    (
+        "loop-register-read-unmarked",
+        "src/board.rs",
+        "        if stalled || !(address < 0x2000 || (address >= 0x8000 && self.prg_direct)) {",
+        "        if stalled {",
+        "caught",
+    ),
+    (
+        "loop-past-due",
+        "src/board.rs",
+        "        let last = self.apu_quiet_until.min(self.ppu_due - 1).min(end);",
+        "        let last = self.apu_quiet_until.min(self.ppu_due + 2 * ct).min(end);",
+        "caught",
+    ),
+    (
+        "loop-past-quiet",
+        "src/board.rs",
+        "        let last = self.apu_quiet_until.min(self.ppu_due - 1).min(end);",
+        "        let last = (self.apu_quiet_until + 3 * ct).min(self.ppu_due - 1).min(end);",
+        "caught",
+    ),
+    (
+        "loop-no-phase",
+        "src/board.rs",
+        "        if n * cycles & 1 != 0 {",
+        "        if false {",
+        "caught",
+    ),
+    (
+        "loop-registers-uncompared",
+        "src/system.rs",
+        "            [cpu.a, cpu.x, cpu.y, cpu.s, cpu.p],",
+        "            [0, 0, 0, 0, 0x20],",
+        "caught",
+    ),
+    (
+        "loop-apu-twice-threads",
+        "src/board.rs",
+        "                    self.apu_pending -= cycles as u32;\n",
+        "",
+        "caught",
+        "threads",
+    ),
     # Step 13 (threads): the output filter's work done ahead in the CPU thread's
     # waits reading the history a sample early.
     (

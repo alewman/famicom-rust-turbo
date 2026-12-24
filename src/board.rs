@@ -103,6 +103,9 @@ pub struct Board {
     prg_rom: Vec<u8>,
     prg_pages: [usize; 4],
     prg_direct: bool,
+    /// (Turbo.) Moved on by every CPU cycle that is more than a read of RAM or of the
+    /// PRG copy: a write, any other read, a stall (`idle_loop`).
+    pub(crate) marks: u32,
     /// (Turbo.) The PPU's NMI output and frame count as of the last time this
     /// side ran or touched the PPU (`ppu_seen`); they change only then, and the
     /// CPU side reads these, never the PPU's own (docs/multicore-design.md).
@@ -264,6 +267,7 @@ impl Board {
             prg_rom,
             prg_pages,
             prg_direct: false,
+            marks: 0,
             ppu_nmi: false,
             ppu_frame: 0,
             #[cfg(feature = "threads")]
@@ -880,19 +884,11 @@ impl Board {
         if crate::ablation::SKIP_APU.load(std::sync::atomic::Ordering::Relaxed) {
             return 0;
         }
-        if !self.plain
+        if !self.idle_quiet(frame)
             || frame.requests != 0
             || frame.polled.is_some()
             || frame.polled_i.is_some()
             || frame.deferred.is_some()
-            || frame.reset_pending
-            || frame.halted
-            || frame.dma_stalled
-            || self.apu_dmc_abort
-            || self.apu_dmc_request
-            || self.oam_dma_page.is_some()
-            || self.strobe.is_some()
-            || self.pad_oe >= 0
         {
             return 0;
         }
@@ -912,14 +908,7 @@ impl Board {
         if opcode != 0x4C || u16::from_le_bytes([low, high]) != pc {
             return 0;
         }
-        // end_cycle would change nothing: the lines are as the CPU last saw them.
-        let cart = self.cart_irq
-            && if self.cart_due {
-                self.cart_irq_seen
-            } else {
-                self.ppu.cart.irq()
-            };
-        if (self.apu_irq || self.external_irq || cart) != self.irq || self.ppu_nmi != self.nmi {
+        if !self.idle_lines() {
             return 0;
         }
         let ct = self.cycle_ticks;
@@ -958,6 +947,99 @@ impl Board {
         n
     }
 
+    /// Nothing stands between the CPU and plain cycles: no reset, stall, DMA or strobe.
+    #[inline(always)]
+    fn idle_quiet(&self, frame: &Frame) -> bool {
+        !(!self.plain
+            || frame.reset_pending
+            || frame.halted
+            || frame.dma_stalled
+            || self.apu_dmc_abort
+            || self.apu_dmc_request
+            || self.oam_dma_page.is_some()
+            || self.strobe.is_some()
+            || self.pad_oe >= 0)
+    }
+
+    /// `end_cycle` would change nothing: the lines are as the CPU last saw them.
+    #[inline(always)]
+    fn idle_lines(&self) -> bool {
+        let cart = self.cart_irq
+            && if self.cart_due {
+                self.cart_irq_seen
+            } else {
+                self.ppu.cart.irq()
+            };
+        (self.apu_irq || self.external_irq || cart) == self.irq && self.ppu_nmi == self.nmi
+    }
+
+    /// (Turbo.) The CPU has just gone once round a loop of `cycles` cycles and is back at
+    /// its start with every register as before, the interrupt requests and what is
+    /// remembered of them too (an IRQ may stand there masked; one that could be taken
+    /// was taken, and wrote), and `marks` has not moved: all it did was
+    /// read RAM and the PRG copy. Those bytes change only by its own writes, and it made
+    /// none, so the next round reads the same and ends the same, until something outside
+    /// the CPU is seen. Run whole rounds in bulk while every cycle of them would be plain
+    /// (`idle_jump`'s conditions: before the PPU is due and inside the APU's quiet
+    /// window, the lines as last seen) and none would start at or after `end`; return how
+    /// many. A round changes only the time, the APU's count and phase and the bus log
+    /// (its cycles again, later); the buses hold what the last round left on them.
+    #[inline(never)]
+    pub(crate) fn idle_loop(&mut self, cycles: i64, end: i64, frame: &Frame) -> u64 {
+        #[cfg(feature = "ablation")]
+        if crate::ablation::SKIP_APU.load(std::sync::atomic::Ordering::Relaxed) {
+            return 0;
+        }
+        if !self.idle_quiet(frame) || !self.idle_lines() {
+            return 0;
+        }
+        let ct = self.cycle_ticks;
+        let round = cycles * ct;
+        // The last time a round may end at.
+        let last = self.apu_quiet_until.min(self.ppu_due - 1).min(end);
+        // The round's cycles as logged; not there if the log was taken since.
+        let logged = match &self.bus_log {
+            Some(log) if (log.len() as i64) < cycles => return 0,
+            Some(log) => log[log.len() - cycles as usize..].to_vec(),
+            None => Vec::new(),
+        };
+        let mut n = 0i64;
+        loop {
+            let mut more = (last - self.t).div_euclid(round);
+            if more <= 0 {
+                break;
+            }
+            #[cfg(feature = "threads")]
+            if self.threads_on {
+                let before = (self.publish_at - 1 - self.t).div_euclid(round);
+                if before <= 0 {
+                    // A round with a publish in it: at the cycle the general path has it.
+                    for k in 1..=cycles {
+                        self.apu_pending += 1;
+                        self.ppu_publish(self.t + k * ct);
+                    }
+                    self.apu_pending -= cycles as u32;
+                    more = 1;
+                } else {
+                    more = more.min(before);
+                }
+            }
+            if let Some(log) = self.bus_log.as_mut() {
+                for r in 1..=more {
+                    let later = ((n + r) * round) as u64;
+                    log.extend(logged.iter().map(|c| c + (later << 25)));
+                }
+            }
+            self.t += more * round;
+            self.apu_pending += (more * cycles) as u32;
+            n += more;
+        }
+        if n * cycles & 1 != 0 {
+            self.put = !self.put;
+        }
+        n as u64
+    }
+
     /// `read_byte` for every cycle that is not plain.
     #[inline(never)]
     fn read_byte_general(&mut self, address: u16, frame: &mut Frame) -> u8 {
@@ -980,6 +1062,9 @@ impl Board {
         if frame.dma_stalled != stalled {
             frame.dma_stalled = stalled;
         }
+        if stalled || !(address < 0x2000 || (address >= 0x8000 && self.prg_direct)) {
+            self.marks = self.marks.wrapping_add(1);
+        }
         self.opcode_read = false;
         let t = self.begin_cycle(address, true);
         let value = self.read(address, t);
@@ -997,6 +1082,7 @@ impl Board {
 
     pub fn write_byte(&mut self, address: u16, value: u8, frame: &mut Frame) {
         self.apu_dmc_abort = false;
+        self.marks = self.marks.wrapping_add(1);
         let t = self.begin_cycle(address, false);
         let early = self.data_bus;
         self.data_bus = value;

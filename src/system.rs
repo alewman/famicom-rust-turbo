@@ -11,6 +11,24 @@ use crate::vs::{VsStick, VsZapper, VS_DEVICES, VS_ZAPPER};
 use sixfiveohtwo::Mos6502;
 use std::path::Path;
 
+/// (Turbo.) How far a jump back may go and still be looked at as a waiting loop, in bytes.
+const IDLE_SPAN: u16 = 32;
+
+/// (Turbo.) What must be the same for a loop's rounds to be the same (`idle_round`), and
+/// when it was so.
+#[derive(Clone, Copy, Default)]
+struct IdleStart {
+    pc: u16,
+    marks: u32,
+    /// The rest is of the round that began here.
+    whole: bool,
+    /// A, X, Y, S, P; the interrupt requests and what is remembered of them for the next
+    /// poll.
+    state: ([u8; 5], (u8, Option<u8>, Option<u8>)),
+    t: i64,
+    instructions: u64,
+}
+
 /// Machine + cartridge, powered on.
 pub struct System {
     pub cpu: Mos6502<Board>,
@@ -19,6 +37,9 @@ pub struct System {
     pub image: Option<RomImage>,
     pub source: &'static str,
     pub disagreements: Vec<String>,
+    /// (Turbo.) The last loop start seen.
+    /// Forgotten between runs: the host may change anything there.
+    idle: IdleStart,
 }
 
 impl System {
@@ -32,6 +53,7 @@ impl System {
         let mut system = System {
             cpu,
             instructions: 0,
+            idle: Default::default(),
             image: None,
             source: "",
             disagreements: Vec::new(),
@@ -208,6 +230,7 @@ impl System {
     /// Run whole instructions until at least `cycles` more CPU cycles have passed.
     pub fn run_cycles(&mut self, cycles: i64) {
         let end = self.cpu.bus.t + cycles * self.cpu.bus.cycle_ticks;
+        self.idle = Default::default();
         self.cpu.bus.begin_catch_up();
         while self.cpu.bus.t < end {
             self.idle_step(end, u64::MAX);
@@ -228,7 +251,45 @@ impl System {
         if self.cpu.pc == pc && self.cpu.bus.frame() < frame {
             let cpu = &mut self.cpu;
             self.instructions += cpu.bus.idle_jump(pc, end, &cpu.frame);
+        } else if pc.wrapping_sub(self.cpu.pc) < IDLE_SPAN {
+            self.idle_round(end, frame);
         }
+    }
+
+    /// (Turbo.) The CPU has jumped back a little: the start of a loop's next round. Most
+    /// loops have written or read a register since the last such jump, or come from
+    /// another place: only where neither is so is the rest looked at.
+    #[inline(always)]
+    fn idle_round(&mut self, end: i64, frame: u64) {
+        let (pc, marks) = (self.cpu.pc, self.cpu.bus.marks);
+        if self.idle.pc != pc || self.idle.marks != marks {
+            self.idle.pc = pc;
+            self.idle.marks = marks;
+            self.idle.whole = false;
+        } else {
+            self.idle_again(end, frame);
+        }
+    }
+
+    /// (Turbo.) The loop has only read RAM and PRG for a round. If the CPU stood here one
+    /// round ago with the same registers, the rounds that follow are the same
+    /// ([`crate::board::Board::idle_loop`]); if that is not known yet, remember them.
+    #[inline(never)]
+    fn idle_again(&mut self, end: i64, frame: u64) {
+        let cpu = &mut self.cpu;
+        let state = (
+            [cpu.a, cpu.x, cpu.y, cpu.s, cpu.p],
+            (cpu.frame.requests, cpu.frame.polled, cpu.frame.polled_i),
+        );
+        if self.idle.whole && state == self.idle.state && cpu.bus.frame() < frame {
+            let cycles = (cpu.bus.t - self.idle.t) / cpu.bus.cycle_ticks;
+            let rounds = cpu.bus.idle_loop(cycles, end, &cpu.frame);
+            self.instructions += rounds * (self.instructions - self.idle.instructions);
+        }
+        self.idle.whole = true;
+        self.idle.state = state;
+        self.idle.t = self.cpu.bus.t;
+        self.idle.instructions = self.instructions;
     }
 
     /// Run until the PPU has started `frames` more frames.
@@ -237,6 +298,7 @@ impl System {
         // Turbo: the frame count is one of the times the PPU is caught up to
         // (Ppu::next_due), so this loop stops on the instruction it always did;
         // it reads the board's copy (docs/multicore-design.md).
+        self.idle = Default::default();
         self.cpu.bus.begin_catch_up();
         while self.cpu.bus.frame() < target {
             // The frame count changes only at ppu_due, where idle_jump stops.
