@@ -334,6 +334,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "ym2413-rust-fast"
 version = "0.1.0"
+source = "git+https://github.com/alewman/ym2413-rust-fast?rev=4796cb9860cee8c9ce1d3758739322f2baa3e6f7#4796cb9860cee8c9ce1d3758739322f2baa3e6f7"
 dependencies = [
  "serde",
 ]

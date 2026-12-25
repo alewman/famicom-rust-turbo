@@ -147,7 +147,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sixfiveohtwo-fast",
- "ym2413-rust",
+ "ym2413-rust-fast",
  "z80-rust",
  "zip",
 ]
@@ -370,6 +370,14 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "ym2413-rust"
 version = "0.1.0"
 source = "git+https://github.com/alewman/ym2413-rust?rev=94df223e3e5b32d4042f321a834f6214a5ef9692#94df223e3e5b32d4042f321a834f6214a5ef9692"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "ym2413-rust-fast"
+version = "0.1.0"
+source = "git+https://github.com/alewman/ym2413-rust-fast?rev=4796cb9860cee8c9ce1d3758739322f2baa3e6f7#4796cb9860cee8c9ce1d3758739322f2baa3e6f7"
 dependencies = [
  "serde",
 ]
