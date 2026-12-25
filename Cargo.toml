@@ -19,9 +19,11 @@ name = "famicom_rust"
 # lockstep, seeded faults); turbo's gate checks it again from the board's side. On
 # the New 3DS about 1% over 6502-rust (2026-11-28).
 sixfiveohtwo = { package = "sixfiveohtwo-fast", git = "https://github.com/alewman/6502-rust-fast", rev = "c89a11a2eddedbee48baf8573aa0dba9f9d52866" }
-# The VRC7's sound chip (mapper 85): the restarted ym2413-rust (2026-11-13), proven
-# equivalent to the restarted ym2413-python.
-ym2413-rust = { package = "ym2413-rust", git = "https://github.com/alewman/ym2413-rust", rev = "94df223e3e5b32d4042f321a834f6214a5ef9692", features = ["serde"] }
+# The VRC7's sound chip (mapper 85): the fast fork of the restarted ym2413-rust (its
+# `94df223`, pinned here before, differs from the fork's start `4df0796` in comments only),
+# the same samples and the same saved states. Lagrange Point on the New 3DS, two threads: 20.9 to
+# 14.4 ms a frame. (A path until the fork has a public commit to pin.)
+ym2413-rust = { package = "ym2413-rust-fast", path = "../ym2413-rust-fast", features = ["serde"] }
 # The Sunsoft 5B's sound chip (mapper 69): ay8910-rust, a line-by-line transcription of
 # ay8910-python a3bb485, whose src/ is e9420aa's (the reference's pin) plus SPDX lines.
 ay8910-rust = { package = "ay8910-rust", git = "https://github.com/alewman/ay8910-rust", rev = "9b670a73bd3858364a6fe08a25a3a52c9ca1dc19", features = ["serde"] }

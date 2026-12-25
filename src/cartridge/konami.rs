@@ -926,7 +926,7 @@ impl Vrc7 {
         self.fm.run(u64::from(pending * FM_CLOCKS_PER_CPU_CYCLE));
         // One (melody, rhythm) pair per finished sample, each already the sum of
         // the sample's 18 words on the pin; the DS1001 has no rhythm.
-        if let Some(&(melody, _)) = self.fm.take_outputs().last() {
+        if let Some((melody, _)) = self.fm.take_last() {
             self.fm_sum = melody;
         }
         self.expansion = f64::from(self.fm_sum) * vrc7_gain();

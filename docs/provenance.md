@@ -15,7 +15,7 @@ No GPL or LGPL source was opened.
 | Part | Source | Licence | Verdict |
 | --- | --- | --- | --- |
 | Crates (`Cargo.lock`) | crates.io, the same set as famicom-rust's | permissive (MIT, Apache-2.0, Zlib, Unlicense, 0BSD, Unicode-3.0) | clean |
-| `ym2413-rust` | the restarted ym2413-rust, pinned by git at `94df223` | written from documents, by its own record | clean (board side) |
+| `ym2413-rust-fast` | the fast fork (2026-12-24, from `4df0796`) of the restarted ym2413-rust | written from documents, by its own record | clean (board side) |
 | `ay8910-rust` (the Sunsoft 5B, 2026-11-23) | pinned by git at `9b670a7`, a transcription of ay8910-python `a3bb485` | MIT | clean (audited with the cores) |
 | The 5B cases' ROMs (`external/reference/.../nes-audio-tests/build`, gitignored) | rainwarrior's nes-audio-tests | "may be freely redistributed and modified for any purpose" | clean |
 | Speed changes (`docs/not-kept.md` for what was tried) | our own work against famicom-rust's traces | | clean |
