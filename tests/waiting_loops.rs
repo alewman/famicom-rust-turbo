@@ -404,6 +404,15 @@ fn the_vrc6_with_its_irq() {
         &[(0x9002, 0x80)],
         &[(0x9002, 0x81)],
     );
+    // And by its scanlines, every 9th of 341 thirds of a cycle.
+    let first = [
+        (0x9001, 0x53),
+        (0x9000, 0x3F),
+        (0xF000, 0xF7),
+        (0xF001, 0x03),
+    ];
+    let (on, off) = ([(0x9002, 0x80)], [(0x9002, 0x81)]);
+    sounding("the VRC6 and its lines", 24, &first, &on, &off);
 }
 
 #[test]
@@ -510,7 +519,9 @@ fn mmc5_with_every_kind_of_nametable() {
                 0xE8, 0xD0, 0xF0,
             ]);
             main.extend(pokes(&[
-                (0x5104, mode), (0x5130, 0x01), (0x5106, 0x55), (0x5107, 0x02), (0x5105, layout),
+                (0x5104, mode), (0x5130, 0x01), (0x5101, 0x03),
+                (0x5120, 0), (0x5121, 1), (0x5122, 2), (0x5123, 3), (0x5124, 4), (0x5125, 5), (0x5126, 6), (0x5127, 7),
+                (0x5128, 5), (0x5129, 3), (0x512A, 6), (0x512B, 0), (0x5106, 0x55), (0x5107, 0x02), (0x5105, layout),
                 (0x2006, 0x00), (0x2006, 0x00), (0x2000, control), (0x2005, x), (0x2005, y), (0x2001, 0x1E),
             ]));
             let here = 0xE000 + main.len() as u16;
@@ -637,5 +648,89 @@ fn devices_that_look_at_the_ppu() {
             let vaus = Vaus::new(system.board().ppu.timing.master_hz);
             system.board().expansion = Some(Box::new(VausFamicom { vaus, second: None }));
         });
+    }
+}
+
+/// $0000 to $27FF full of X ^ Y, and 32 colours: with nothing drawn, $2006 at $0000 after.
+#[rustfmt::skip] // bytes by instruction
+fn filled() -> Vec<u8> {
+    let mut p = pokes(&[(0x2006, 0x00), (0x2006, 0x00)]);
+    p.extend([
+        0xA0, 0x28, 0xA2, 0x00, 0x84, 0x10,
+        0x8A, 0x45, 0x10, 0x8D, 0x07, 0x20, 0xE8, 0xD0, 0xF7, 0x88, 0xD0, 0xF2,
+    ]);
+    p.extend(pokes(&[(0x2006, 0x3F), (0x2006, 0x00)]));
+    p.extend([0xA2, 0x1F, 0x8A, 0x8D, 0x07, 0x20, 0xCA, 0x10, 0xF9]);
+    p.extend(pokes(&[(0x2006, 0x00), (0x2006, 0x00)]));
+    p
+}
+
+/// `main`, then for ever `round`.
+fn for_ever(mut main: Vec<u8>, round: &[u8]) -> Vec<u8> {
+    let here = 0xE000 + main.len() as u16;
+    main.extend(round);
+    main.extend([0x4C, here as u8, (here >> 8) as u8]);
+    main
+}
+
+#[test]
+fn writes_to_vram_while_it_is_drawn() {
+    // The picture on, and STX $2007 for ever, each so many cycles after the last.
+    for cycles in [20, 33, 47, 111, 112, 113] {
+        let mut main = after_start(&filled());
+        main.extend(pokes(&[(0x2001, 0x1E)]));
+        let mut round = vec![0x8E, 0x07, 0x20];
+        round.extend(delay(cycles));
+        let rom = board(4, &for_ever(main, &round), &[RTI]);
+        same_frame_by_frame("STX $2007 in the picture", &rom, 12);
+    }
+}
+
+#[test]
+fn mmc2_and_mmc4_switched_by_the_tiles() {
+    // Every tile in the nametables, $FD and $FE among them, and a bank for each latch.
+    for mapper in [9, 10] {
+        for (control, x, y) in [(0x00, 0, 0), (0x10, 3, 50), (0x08, 77, 120)] {
+            let mut main = after_start(&filled());
+            main.extend(pokes(&[
+                (0xB000, 0),
+                (0xC000, 1),
+                (0xD000, 1),
+                (0xE000, 0),
+                (0x2000, control),
+                (0x2005, x),
+                (0x2005, y),
+                (0x2001, 0x1E),
+            ]));
+            let rom = board(mapper, &for_ever(main, &[]), &[RTI]);
+            let name = format!("mapper {mapper}, $2000 = {control:02X}");
+            same_frame_by_frame(&name, &rom, 13);
+            same_at_odd_stops(&name, &rom, 12, 40);
+        }
+    }
+}
+
+#[test]
+fn mmc5_status_and_irq_in_the_picture() {
+    // LDA $5204, kept, with nothing written to the PPU since the frame began.
+    for cycles in 2..22 {
+        let main = in_the_picture(cycles, &[0xAD, 0x04, 0x52, 0x85, 0x40]);
+        same_frame_by_frame("MMC5, LDA $5204", &board(5, &main, &[RTI]), 5);
+    }
+    // The IRQ of a line, while the program counts in $31: LDA $5204 lets it go, and the
+    // count is kept, which tells when it came.
+    for line in [1, 2, 60, 128, 200, 239] {
+        let mut main = after_start(&pokes(&[
+            (0x4017, 0x40),
+            (0x5203, line),
+            (0x5204, 0x80),
+            (0x2001, 0x1E),
+        ]));
+        main.push(0x58); // CLI
+        let irq = [
+            0x48, 0xAD, 0x04, 0x52, 0xA5, 0x31, 0x85, 0x40, 0xE6, 0x30, 0x68, RTI,
+        ];
+        let rom = board(5, &for_ever(main, &[0xE6, 0x31]), &irq);
+        same_frame_by_frame(&format!("MMC5, the IRQ of line {line}"), &rom, 8);
     }
 }

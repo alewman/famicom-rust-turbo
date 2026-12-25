@@ -664,6 +664,7 @@ FAULTS = [
         "            || self.time + (DELAY_2007_INCREMENT + 2) * self.dot_ticks >= until\n            || self.rendering_now()\n",
         "            || self.time + (DELAY_2007_INCREMENT + 2) * self.dot_ticks >= until\n",
         "caught",
+        "tests",
     ),
     # Step 26, `plain_until`: past the PPU's event, a plain write not marked for the waiting loops.
     (
@@ -732,6 +733,7 @@ FAULTS = [
         "        now + (lines - 1) * 106 * self.b.cpu_cycle_ticks",
         "        now + (lines + 2) * 106 * self.b.cpu_cycle_ticks",
         "caught",
+        "tests",
     ),
     (
         "late-status-unsynced",
@@ -739,6 +741,7 @@ FAULTS = [
         "        if self.late_low && ((0x4020..0x6000).contains(&address) || address & 0xFFFE == 0xFFFA) {",
         "        if self.late_low && address & 0xFFFE == 0xFFFA {",
         "caught",
+        "tests",
     ),
     (
         "late-vector-from-the-copy",
@@ -754,6 +757,7 @@ FAULTS = [
         "        let low = self.late_low && ((0x4020..0x6000).contains(&address) || address == 0x4014);",
         "        let low = false;",
         "caught",
+        "tests",
     ),
     (
         "late-view-other-set",
@@ -761,6 +765,7 @@ FAULTS = [
         "                !sprites\n            } else {",
         "                sprites\n            } else {",
         "caught",
+        "tests",
     ),
     (
         "late-view-uncounted",
@@ -768,16 +773,17 @@ FAULTS = [
         "        self.fetch += fetches;",
         "        self.fetch += fetches - 4;",
         "caught",
+        "tests",
     ),
     # Steps 30 and 31, boards with a clock of their own: a VRC's IRQ expected a line late, the sum
-    # taken quietly with a sound chip heard, and the board not clocked before a write. (Cases: the
-    # mapper dumps of rung 5, none in cases-turbo.tsv.)
+    # taken quietly with a sound chip heard, and the board not clocked before a write.
     (
         "late-vrc-irq-a-line-late",
         "src/cartridge/konami.rs",
         "            ((self.prescaler as i64 + 341 * (clocks - 1)) + 2)",
         "            ((self.prescaler as i64 + 341 * clocks) + 2)",
         "caught",
+        "tests",
     ),
     # (routed-sound-quiet was here: quiet clocks counted though a chip is heard. Since step 33
     # every board with a sound chip that catches up runs late, so the test in apu_reschedule
@@ -788,6 +794,7 @@ FAULTS = [
         "        let told = self.late && (address >= 0x8000 || (self.late_low && sync));",
         "        let told = self.late && self.late_low;",
         "caught",
+        "tests",
     ),
     # Step 32, the MMC2's view past a latching tile, the latch not told of it, and the background
     # at $1000 with A12 never seen to rise.
@@ -797,6 +804,7 @@ FAULTS = [
         "            if self.latching && (nt == 0xFD || nt == 0xFE) {",
         "            if false {",
         "caught",
+        "tests",
     ),
     (
         "latch-view-untold",
@@ -804,6 +812,7 @@ FAULTS = [
         "        if matches!(address & 0x0FF0, 0x0FD0 | 0x0FE0) {",
         "        if false {",
         "caught",
+        "tests",
     ),
     (
         "high-tiles-no-rise",
